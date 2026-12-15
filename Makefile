@@ -1,4 +1,4 @@
-.PHONY: help deps build build-web build-all dev-web clean ci
+.PHONY: help deps build build-web build-all dev-web fmt lint ci ci-go ci-web clean
 
 BIN         ?= bin/ipa-decrypter
 GO          ?= go
@@ -14,7 +14,9 @@ help:
 	@echo "  make build-web      Build frontend to web/dist"
 	@echo "  make build-all      Build backend + frontend"
 	@echo "  make dev-web        Start Vite dev server (proxies /api -> :8080)"
-	@echo "  make ci             gofmt + go vet + go test ./..."
+	@echo "  make fmt            Format Go and web sources"
+	@echo "  make lint           golangci-lint + ESLint/Prettier"
+	@echo "  make ci             Checks run by CI (ci-go + ci-web)"
 	@echo "  make clean          Remove bin/ and web/dist"
 
 deps:
@@ -33,10 +35,25 @@ build-all: build build-web
 dev-web:
 	cd web && $(BUN) run dev
 
-ci:
-	@gofmt -w $$(find . -name '*.go' -not -path './vendor/*')
+fmt:
+	gofmt -w .
+	cd web && $(BUN) run fix
+
+lint:
+	golangci-lint run ./...
+	cd web && $(BUN) run lint
+
+ci: ci-go ci-web
+
+# Fails, without rewriting anything, on unformatted code or an untidy go.mod.
+ci-go:
+	@out="$$(gofmt -l .)"; if [ -n "$$out" ]; then echo "gofmt needed:"; echo "$$out"; exit 1; fi
+	$(GO) mod tidy -diff
 	$(GO) vet ./...
-	$(GO) test ./...
+	$(GO) test -race ./...
+
+ci-web:
+	cd web && $(BUN) run lint && $(BUN) run build
 
 clean:
 	rm -rf $(dir $(BIN)) web/dist .cache

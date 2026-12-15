@@ -100,30 +100,31 @@ func TestVoucherListFilterAndPage(t *testing.T) {
 		t.Fatalf("used = %+v", used)
 	}
 
+	all, err := s.ListVouchers(VoucherListQuery{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if all.Total != 3 {
+		t.Fatalf("all total = %d, want 3", all.Total)
+	}
+	if _, err := s.ListVouchers(VoucherListQuery{Status: "user"}); err == nil {
+		t.Fatal("removed status \"user\" should be rejected")
+	}
+
+	// Deleting the redeemer keeps the voucher used, with no username.
 	alice, err := s.db.GetUserByUsername("alice")
 	if err != nil {
 		t.Fatal(err)
 	}
-	byUser, err := s.ListVouchers(VoucherListQuery{Status: "user", UserID: alice.ID})
+	if err := s.db.DeleteUser(alice.ID); err != nil {
+		t.Fatal(err)
+	}
+	used, err = s.ListVouchers(VoucherListQuery{Status: "used"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if byUser.Total != 1 || byUser.Items[0].RedeemedUsername != "alice" {
-		t.Fatalf("user filter = %+v", byUser)
-	}
-	if len(byUser.Users) != 1 || byUser.Users[0].Username != "alice" {
-		t.Fatalf("redeemers = %+v", byUser.Users)
-	}
-
-	emptyUser, err := s.ListVouchers(VoucherListQuery{Status: "user"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if emptyUser.Total != 0 || len(emptyUser.Items) != 0 {
-		t.Fatalf("empty user filter = %+v", emptyUser)
-	}
-	if len(emptyUser.Users) != 1 || emptyUser.Users[0].ID != alice.ID {
-		t.Fatalf("empty user redeemers = %+v", emptyUser.Users)
+	if used.Total != 1 || !used.Items[0].Redeemed || used.Items[0].RedeemedUsername != "" {
+		t.Fatalf("used after delete = %+v", used.Items)
 	}
 
 	page, err := s.ListVouchers(VoucherListQuery{Status: "unused", Offset: 0, Limit: 1})

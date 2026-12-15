@@ -20,7 +20,6 @@ func (s *Server) handleListVouchers(c *gin.Context) {
 	limit, _ := strconv.Atoi(c.Query("limit"))
 	page, err := s.Auth.ListVouchers(services.VoucherListQuery{
 		Status: c.Query("status"),
-		UserID: c.Query("user"),
 		Offset: offset,
 		Limit:  limit,
 	})

@@ -48,9 +48,10 @@ func writeAccountErr(c *gin.Context, err error) {
 		writeErr(c, err)
 		return
 	}
+	// Not 401: that would tell the client its own session is invalid.
 	code := http.StatusBadRequest
 	if le.Needs2FA {
-		code = http.StatusUnauthorized
+		code = http.StatusConflict
 	}
 	c.JSON(code, gin.H{
 		"error":     le.Message,

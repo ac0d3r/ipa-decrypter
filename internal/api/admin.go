@@ -14,7 +14,6 @@ import (
 func (s *Server) registerAdminRoutes(admin *gin.RouterGroup) {
 	admin.GET("/accounts", s.handleListAccounts)
 	admin.POST("/accounts", s.handleCreateAccount)
-	admin.GET("/accounts/:id", s.handleGetAccount)
 	admin.POST("/accounts/:id/login", s.handleLoginAccount)
 	admin.POST("/accounts/:id/refresh", s.handleRefreshAccount)
 	admin.POST("/accounts/:id/revoke", s.handleRevokeAccount)
@@ -32,7 +31,7 @@ func (s *Server) handleAdminTasks(c *gin.Context) {
 		writeErr(c, err)
 		return
 	}
-	c.JSON(http.StatusOK, items)
+	c.JSON(http.StatusOK, taskSummaries(items))
 }
 
 func (s *Server) handleDeleteTask(c *gin.Context) {
@@ -64,15 +63,6 @@ func (s *Server) handleCreateAccount(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusCreated, item)
-}
-
-func (s *Server) handleGetAccount(c *gin.Context) {
-	item, err := s.Accounts.Get(c.Param("id"))
-	if err != nil {
-		writeErr(c, err)
-		return
-	}
-	c.JSON(http.StatusOK, item)
 }
 
 func (s *Server) handleLoginAccount(c *gin.Context) {

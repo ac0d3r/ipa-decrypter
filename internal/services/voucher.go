@@ -29,11 +29,12 @@ type VoucherCreated struct {
 	Codes []string `json:"codes"`
 }
 
+// VoucherView is a voucher as listed in the admin console. A redeemed
+// voucher without RedeemedUsername was used by a since-deleted user.
 type VoucherView struct {
 	ID               string     `json:"id"`
 	Code             string     `json:"code"`
 	Redeemed         bool       `json:"redeemed"`
-	UserID           string     `json:"user_id,omitempty"`
 	RedeemedUsername string     `json:"redeemed_username,omitempty"`
 	RedeemedAt       *time.Time `json:"redeemed_at,omitempty"`
 	CreatedAt        time.Time  `json:"created_at"`
@@ -61,58 +62,37 @@ func (s *AuthService) CreateVouchers(in VoucherCreateInput) (VoucherCreated, err
 }
 
 type VoucherListQuery struct {
-	Status string
-	UserID string
+	Status string // "", "unused" or "used"
 	Offset int
 	Limit  int
 }
 
-type VoucherRedeemer struct {
-	ID       string `json:"id"`
-	Username string `json:"username"`
-}
-
 type VoucherListPage struct {
-	Items  []VoucherView     `json:"items"`
-	Users  []VoucherRedeemer `json:"users,omitempty"`
-	Total  int               `json:"total"`
-	Offset int               `json:"offset"`
-	Limit  int               `json:"limit"`
+	Items  []VoucherView `json:"items"`
+	Total  int           `json:"total"`
+	Offset int           `json:"offset"`
+	Limit  int           `json:"limit"`
 }
 
 func (s *AuthService) ListVouchers(q VoucherListQuery) (VoucherListPage, error) {
+	var filter db.VoucherFilter
+	switch strings.ToLower(strings.TrimSpace(q.Status)) {
+	case "":
+		filter = db.AllVouchers
+	case "unused":
+		filter = db.UnusedVouchers
+	case "used":
+		filter = db.UsedVouchers
+	default:
+		return VoucherListPage{}, errors.New("invalid status")
+	}
 	q.Offset = max(q.Offset, 0)
 	if q.Limit <= 0 {
 		q.Limit = voucherPageSize
 	}
 	q.Limit = min(q.Limit, voucherMaxPage)
 
-	f := db.VoucherListFilter{Offset: q.Offset, Limit: q.Limit}
-	page := VoucherListPage{Items: []VoucherView{}, Offset: q.Offset, Limit: q.Limit}
-
-	switch strings.ToLower(strings.TrimSpace(q.Status)) {
-	case "", "all":
-	case "unused":
-		f.Unused = true
-	case "used":
-		f.Used = true
-	case "user":
-		f.Used = true
-		users, err := s.voucherRedeemers()
-		if err != nil {
-			return VoucherListPage{}, err
-		}
-		page.Users = users
-		userID := strings.TrimSpace(q.UserID)
-		if userID == "" {
-			return page, nil
-		}
-		f.UserIDs = []string{userID}
-	default:
-		return VoucherListPage{}, errors.New("invalid status")
-	}
-
-	items, total, err := s.db.ListVouchersPage(f)
+	items, total, err := s.db.ListVouchersPage(filter, q.Offset, q.Limit)
 	if err != nil {
 		return VoucherListPage{}, err
 	}
@@ -120,21 +100,7 @@ func (s *AuthService) ListVouchers(q VoucherListQuery) (VoucherListPage, error) 
 	if err != nil {
 		return VoucherListPage{}, err
 	}
-	page.Items = views
-	page.Total = int(total)
-	return page, nil
-}
-
-func (s *AuthService) voucherRedeemers() ([]VoucherRedeemer, error) {
-	users, err := s.db.ListVoucherRedeemers()
-	if err != nil {
-		return nil, err
-	}
-	out := make([]VoucherRedeemer, 0, len(users))
-	for i := range users {
-		out = append(out, VoucherRedeemer{ID: users[i].ID, Username: users[i].Username})
-	}
-	return out, nil
+	return VoucherListPage{Items: views, Total: int(total), Offset: q.Offset, Limit: q.Limit}, nil
 }
 
 func (s *AuthService) toVoucherViews(items []db.Voucher) ([]VoucherView, error) {
@@ -162,7 +128,6 @@ func (s *AuthService) toVoucherViews(items []db.Voucher) ([]VoucherView, error) 
 			CreatedAt: v.CreatedAt,
 		}
 		if v.Used() {
-			row.UserID = v.UserID
 			row.RedeemedUsername = names[v.UserID]
 			row.RedeemedAt = v.RedeemedAt
 		}

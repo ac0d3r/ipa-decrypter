@@ -1,8 +1,10 @@
 package config
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 )
 
 type Config struct {
@@ -17,10 +19,17 @@ type Config struct {
 	AccountsDir        string
 	IPAsDir            string
 	DecryptedDir       string
+	// MaxConcurrentTasks bounds how many tasks download/decrypt at once;
+	// the rest wait in the queue.
+	MaxConcurrentTasks int
 }
 
 func Load() (Config, error) {
 	dataDir := env("DATA_DIR", "./data")
+	maxTasks, err := strconv.Atoi(env("MAX_CONCURRENT_TASKS", "1"))
+	if err != nil || maxTasks < 1 {
+		return Config{}, fmt.Errorf("MAX_CONCURRENT_TASKS must be a positive integer, got %q", os.Getenv("MAX_CONCURRENT_TASKS"))
+	}
 	cfg := Config{
 		ListenAddr: env("LISTEN_ADDR", ":8080"),
 		DataDir:    dataDir,
@@ -35,6 +44,8 @@ func Load() (Config, error) {
 		KeychainPassphrase: env("KEYCHAIN_PASSPHRASE", "ipatool-ipa-decrypter"),
 		AdminUsername:      env("ADMIN_USERNAME", "admin"),
 		AdminPassword:      env("ADMIN_PASSWORD", "admin"),
+
+		MaxConcurrentTasks: maxTasks,
 	}
 	for _, dir := range []string{cfg.DataDir, cfg.AccountsDir, cfg.IPAsDir, cfg.DecryptedDir} {
 		if err := os.MkdirAll(dir, 0o700); err != nil {

@@ -1,16 +1,15 @@
-name: Lint Go
+name: Go
 
 on:
   push:
-    branches:
-      - main
+    branches: [main]
     paths:
       - "**/*.go"
       - "go.mod"
       - "go.sum"
       - "Makefile"
       - ".golangci.yml"
-      - ".github/workflows/lint-go.yml"
+      - ".github/workflows/go.yml"
   pull_request:
     paths:
       - "**/*.go"
@@ -18,15 +17,19 @@ on:
       - "go.sum"
       - "Makefile"
       - ".golangci.yml"
-      - ".github/workflows/lint-go.yml"
+      - ".github/workflows/go.yml"
   workflow_dispatch:
 
 permissions:
   contents: read
 
+# A newer push to the same branch or PR supersedes runs still in progress.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
-  golangci:
-    name: lint
+  lint:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -34,17 +37,13 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
-          cache: true
-          cache-dependency-path: |
-            go.sum
 
-      - name: golangci-lint
-        uses: golangci/golangci-lint-action@v9
+      - uses: golangci/golangci-lint-action@v9
         with:
-          version: latest
+          # Pinned so a new linter release cannot fail an unchanged tree.
+          version: v2.16.0
 
   test:
-    name: test
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -52,9 +51,6 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
-          cache: true
-          cache-dependency-path: |
-            go.sum
 
-      - name: Test
-        run: make ci
+      # gofmt check, go mod tidy check, go vet, go test -race.
+      - run: make ci-go

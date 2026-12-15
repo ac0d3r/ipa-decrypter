@@ -5,7 +5,6 @@ import (
 
 	"github.com/gin-gonic/gin"
 
-	"github.com/ac0d3r/ipa-decrypter/internal/db"
 	"github.com/ac0d3r/ipa-decrypter/internal/services"
 )
 
@@ -22,11 +21,7 @@ func (s *Server) handleListUsers(c *gin.Context) {
 		writeErr(c, err)
 		return
 	}
-	out := make([]gin.H, 0, len(items))
-	for i := range items {
-		out = append(out, userJSON(items[i]))
-	}
-	c.JSON(http.StatusOK, out)
+	c.JSON(http.StatusOK, items)
 }
 
 func (s *Server) handleCreateUser(c *gin.Context) {
@@ -40,7 +35,7 @@ func (s *Server) handleCreateUser(c *gin.Context) {
 		writeErr(c, err)
 		return
 	}
-	c.JSON(http.StatusCreated, userJSON(item))
+	c.JSON(http.StatusCreated, item)
 }
 
 func (s *Server) handleUpdateUser(c *gin.Context) {
@@ -54,7 +49,7 @@ func (s *Server) handleUpdateUser(c *gin.Context) {
 		writeErr(c, err)
 		return
 	}
-	c.JSON(http.StatusOK, userJSON(item))
+	c.JSON(http.StatusOK, item)
 }
 
 func (s *Server) handleDeleteUser(c *gin.Context) {
@@ -63,14 +58,4 @@ func (s *Server) handleDeleteUser(c *gin.Context) {
 		return
 	}
 	c.Status(http.StatusNoContent)
-}
-
-func userJSON(u db.User) gin.H {
-	return gin.H{
-		"id":         u.ID,
-		"username":   u.Username,
-		"is_admin":   u.IsAdmin,
-		"created_at": u.CreatedAt,
-		"updated_at": u.UpdatedAt,
-	}
 }

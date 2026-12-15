@@ -336,3 +336,50 @@ func TestRequestNeedsCredential(t *testing.T) {
 		t.Fatalf("err = %v, want missing-credential error", err)
 	}
 }
+
+func TestTasksWaitForFreeSlot(t *testing.T) {
+	s, database := testTasks(t)
+	if cap(s.slots) != 1 {
+		t.Fatalf("default concurrency = %d, want 1", cap(s.slots))
+	}
+	task := db.Task{ID: uuid.NewString(), BundleID: "com.app", Region: "us", Status: db.TaskQueued}
+	if err := database.CreateTask(&task); err != nil {
+		t.Fatal(err)
+	}
+
+	s.slots <- struct{}{} // occupy the only slot
+	s.start(task.ID)
+	time.Sleep(100 * time.Millisecond)
+	if got, _ := database.GetTask(task.ID); got.Status != db.TaskQueued {
+		t.Fatalf("status = %s while no slot is free, want queued", got.Status)
+	}
+
+	<-s.slots
+	waitIdle(t, s)
+	if got, _ := database.GetTask(task.ID); got.Status != db.TaskFailed {
+		t.Fatalf("status = %s after slot freed, want failed (no ipatool in tests)", got.Status)
+	}
+}
+
+func TestRecoverInterrupted(t *testing.T) {
+	s, database := testTasks(t)
+	queued := db.Task{ID: uuid.NewString(), BundleID: "com.a", Region: "us", Status: db.TaskQueued}
+	midRun := db.Task{ID: uuid.NewString(), BundleID: "com.b", Region: "us", Status: db.TaskDownloading}
+	for _, task := range []*db.Task{&queued, &midRun} {
+		if err := database.CreateTask(task); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	s.RecoverInterrupted()
+	waitIdle(t, s)
+
+	got, _ := database.GetTask(midRun.ID)
+	if got.Status != db.TaskFailed || got.Error != "interrupted by server restart" {
+		t.Fatalf("mid-run task: status=%s error=%q, want failed/interrupted", got.Status, got.Error)
+	}
+	got, _ = database.GetTask(queued.ID)
+	if got.Error == "interrupted by server restart" {
+		t.Fatal("queued task was failed instead of being run again")
+	}
+}

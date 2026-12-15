@@ -34,12 +34,18 @@ type TaskService struct {
 	cfg       config.Config
 	db        *db.DB
 	accounts  *AccountService
-	requestMu sync.Mutex // serializes Request and Delete
-	running   sync.Map   // task ID -> struct{} while run is in flight
+	requestMu sync.Mutex    // serializes Request and Delete
+	running   sync.Map      // task ID -> struct{} from start until run returns
+	slots     chan struct{} // one token per concurrently executing task
 }
 
 func NewTaskService(cfg config.Config, database *db.DB, accounts *AccountService) *TaskService {
-	return &TaskService{cfg: cfg, db: database, accounts: accounts}
+	return &TaskService{
+		cfg:      cfg,
+		db:       database,
+		accounts: accounts,
+		slots:    make(chan struct{}, max(cfg.MaxConcurrentTasks, 1)),
+	}
 }
 
 type TaskRequestInput struct {
@@ -232,30 +238,42 @@ func (s *TaskService) Request(in TaskRequestInput) (db.Task, error) {
 	return task, nil
 }
 
-// RecoverInterrupted fails tasks left active by a previous shutdown.
-// Encrypted IPAs already on disk are kept so a retry can reuse them.
+// RecoverInterrupted handles tasks left active by a previous shutdown:
+// queued tasks never started and are queued again; tasks cut off mid-run
+// are failed, keeping any encrypted IPA on disk so a retry can reuse it.
 func (s *TaskService) RecoverInterrupted() {
 	tasks, err := s.db.ListActiveTasks()
 	if err != nil {
 		taskLog.WithField("error", err.Error()).Warn("failed to list interrupted tasks")
 		return
 	}
+	var requeued, failed int
 	for i := range tasks {
+		if tasks[i].Status == db.TaskQueued {
+			s.start(tasks[i].ID)
+			requeued++
+			continue
+		}
 		s.fail(&tasks[i], "interrupted by server restart")
+		failed++
 	}
 	if len(tasks) > 0 {
-		taskLog.WithField("count", len(tasks)).Info("marked interrupted tasks as failed")
+		taskLog.WithFields(map[string]any{"requeued": requeued, "failed": failed}).Info("recovered interrupted tasks")
 	}
 }
 
 // start runs the task pipeline in the background unless it is already
-// running.
+// running or waiting. At most cap(s.slots) pipelines execute at once; the
+// others stay queued, and since Go wakes blocked channel senders in FIFO
+// order they start in the order they were requested.
 func (s *TaskService) start(id string) {
 	if _, loaded := s.running.LoadOrStore(id, struct{}{}); loaded {
 		return
 	}
 	go func() {
 		defer s.running.Delete(id)
+		s.slots <- struct{}{}
+		defer func() { <-s.slots }()
 		s.run(id)
 	}()
 }

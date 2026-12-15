@@ -169,6 +169,9 @@ func (s *AccountService) Credential(id string) ([]byte, error) {
 	return []byte(plain), nil
 }
 
+// Create stores a new account and, with LoginNow, logs it in. Once the
+// account is stored Create succeeds; a failed first login only shows in the
+// returned account's Status and LastError.
 func (s *AccountService) Create(in AccountCreateInput) (db.Account, error) {
 	in.Email = strings.TrimSpace(in.Email)
 	in.Region = strings.ToLower(strings.TrimSpace(in.Region))
@@ -210,7 +213,14 @@ func (s *AccountService) Create(in AccountCreateInput) (db.Account, error) {
 		"login_now":  in.LoginNow,
 	}).Info("account created")
 	if in.LoginNow {
-		return s.Login(id, "")
+		// The account exists either way; a failed first login is reported
+		// through its Status and LastError so the client never retries
+		// the create and duplicates the account.
+		view, err := s.Login(id, "")
+		if le, ok := errors.AsType[*AccountLoginError](err); ok {
+			return le.Account, nil
+		}
+		return view, err
 	}
 	return accountView(&row), nil
 }

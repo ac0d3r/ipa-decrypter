@@ -8,8 +8,8 @@ import Accounts from './views/Accounts.vue'
 import Tasks from './views/admin/Tasks.vue'
 import Users from './views/admin/Users.vue'
 import Vouchers from './views/admin/Vouchers.vue'
-import { authApi, setUnauthorizedHandler } from './api'
-import { clearAuthState, isAuthChecked, isAuthed, isAdminUser, markAuthed } from './auth'
+import { setUnauthorizedHandler } from './api'
+import { authState, clearUser, ensureAuth } from './auth'
 import { initI18n } from './i18n'
 import './style.css'
 
@@ -36,39 +36,24 @@ const router = createRouter({
   ],
 })
 
-async function ensureAuth() {
-  if (isAuthChecked()) return isAuthed()
-  try {
-    const me = await authApi.me()
-    markAuthed({ admin: !!me?.is_admin, name: me?.username || '' })
-  } catch {
-    clearAuthState()
-  }
-  return isAuthed()
-}
-
 setUnauthorizedHandler(() => {
-  clearAuthState()
+  clearUser()
   const path = router.currentRoute.value.path
   if (path !== '/login') {
     router.replace({ path: '/login', query: { redirect: router.currentRoute.value.fullPath } })
   }
 })
 
+// Every page needs to know who is signed in, so the guard checks once
+// before the first navigation and pages just read authState.
 router.beforeEach(async (to) => {
+  const authed = await ensureAuth()
   if (to.meta.guest) {
-    if (await ensureAuth()) {
-      return isAdminUser() ? '/admin' : '/'
-    }
-    return true
+    return authed ? (authState.isAdmin ? '/admin' : '/') : true
   }
   if (to.matched.some((r) => r.meta.requiresAdmin)) {
-    if (!(await ensureAuth())) {
-      return { path: '/login', query: { redirect: to.fullPath } }
-    }
-    if (!isAdminUser()) {
-      return '/'
-    }
+    if (!authed) return { path: '/login', query: { redirect: to.fullPath } }
+    if (!authState.isAdmin) return '/'
   }
   return true
 })

@@ -26,10 +26,14 @@
           <td>
             {{ item.region }}
             <span v-if="item.display_version" class="muted"> · v{{ item.display_version }}</span>
-            <span v-else-if="item.external_version_id" class="muted"> · {{ item.external_version_id }}</span>
+            <span v-else-if="item.external_version_id" class="muted">
+              · {{ item.external_version_id }}</span
+            >
           </td>
           <td>
-            <span class="badge" :class="statusClass(item.status)">{{ taskStatus(item.status) }}</span>
+            <span class="badge" :class="statusClass(item.status)">{{
+              taskStatus(item.status)
+            }}</span>
           </td>
           <td class="muted">{{ fmt(item.updated_at) }}</td>
           <td>
@@ -53,7 +57,8 @@
 
 <script setup>
 import { onMounted, ref } from 'vue'
-import { adminApi, statusClass } from '../../api'
+import { adminApi } from '../../api'
+import { fmtTime, statusClass } from '../../utils/format'
 import IconButton from '../../components/IconButton.vue'
 import PanelHeader from '../../components/PanelHeader.vue'
 import { useI18n } from '../../i18n'
@@ -64,7 +69,7 @@ const busy = ref(false)
 const error = ref('')
 
 function taskStatus(status) {
-  return t(`tasks.status.${status}`) || status
+  return t(`tasks.status.${status}`)
 }
 
 function canDelete(item) {
@@ -73,8 +78,11 @@ function canDelete(item) {
 
 async function load() {
   busy.value = true
+  error.value = ''
   try {
     items.value = await adminApi.listTasks()
+  } catch (e) {
+    error.value = e.message
   } finally {
     busy.value = false
   }
@@ -96,11 +104,7 @@ async function remove(item) {
 }
 
 function fmt(s) {
-  try {
-    return new Date(s).toLocaleString(locale.value === 'zh' ? 'zh-CN' : 'en-US')
-  } catch {
-    return s
-  }
+  return fmtTime(s, locale.value)
 }
 
 onMounted(load)

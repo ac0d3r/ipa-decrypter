@@ -30,7 +30,7 @@ type Account struct {
 	Label      string `json:"label"`
 	Region     string `json:"region"` // lowercase storefront country code
 	StoreFront string `json:"store_front,omitempty"`
-	HomeDir    string `json:"home_dir"`
+	HomeDir    string `json:"-"` // ipatool HOME on the server
 	Status     string `json:"status"`
 	LastError  string `json:"last_error,omitempty"`
 	// HasCredential is derived from AccountRow.CredentialEnc, never stored.
