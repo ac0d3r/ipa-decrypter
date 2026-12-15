@@ -1,13 +1,13 @@
 # ipa-decrypter
 
-Yet another auto-ipa-decrypter tool (Powered by [ipatool](https://github.com/majd/ipatool) & [fairplay-decrypt](https://github.com/EthanArbuckle/fairplay-decrypt), with [unfaird](https://github.com/lbr77/unfaird) as a device-based fallback).
+Yet another auto-ipa-decrypter tool (Powered by [ipatool](https://github.com/majd/ipatool) & [fairplay-decrypt](https://github.com/EthanArbuckle/fairplay-decrypt)).
 
-Search apps by name or Bundle ID in the browser; the server downloads the encrypted IPA from the App Store via ipatool, then decrypts it locally using the account's FairPlay credential (`credential.bin`), or on a jailbroken iOS device running unfaird when no credential is available. It ships with a download queue, live progress, a local cache, user accounts (invite-code registration) and multiple App Store storefront accounts. UI inspired by [decrypt.34306.lol](https://decrypt.34306.lol/).
+Search apps by name or Bundle ID in the browser; the server downloads the encrypted IPA from the App Store via ipatool, then decrypts it locally using the account's FairPlay credential (`credential.bin`). It ships with a download queue, live progress, a local cache, user accounts (invite-code registration) and multiple App Store storefront accounts. UI inspired by [decrypt.34306.lol](https://decrypt.34306.lol/).
 
 ## Requirements
 
 - Docker (recommended), or Go 1.27 + Bun to build from source
-- A FairPlay `credential.bin` for each Apple ID (extracted from a jailbroken device, see [fairplay-decrypt](https://github.com/EthanArbuckle/fairplay-decrypt)), or alternatively a jailbroken iOS device running [unfaird](https://github.com/lbr77/unfaird), on the same LAN as the server (or otherwise reachable)
+- A FairPlay `credential.bin` for each Apple ID (extracted once from a jailbroken device, see [fairplay-decrypt](https://github.com/EthanArbuckle/fairplay-decrypt))
 - At least one Apple ID with access to the App Store
 
 > Multiple accounts / storefronts are supported (the matching logged-in account is picked automatically per storefront), but only a single-account setup has been tested so far.
@@ -30,16 +30,9 @@ Once running:
 - LAN: `http://<ip>:8080`
 - Admin console: `http://<ip>:8080/admin` (default credentials `admin / admin`; change the password under "Users" after first login)
 
-### Jailbroken device (optional)
+### FairPlay credential
 
-A jailbroken device is needed only to extract the FairPlay credential for local decryption, or as a decryption fallback when no credential is available.
-
-```bash
-make build-unfaird                               # build the unfaird deb (requires Theos)
-make install-unfaird DEVICE=root@<ip>:<port>      # install to the device over SSH (port optional)
-```
-
-Then add the device in the admin console under "Devices" (host + unfaird port, default `6347`). Once the health check passes, you're all set. For local decryption instead, extract `credential.bin` per [fairplay-decrypt](https://github.com/EthanArbuckle/fairplay-decrypt) and upload it in the admin console under "Accounts".
+Decryption needs the FairPlay `credential.bin` of the Apple ID that downloads the app. Extract it per [fairplay-decrypt](https://github.com/EthanArbuckle/fairplay-decrypt) and upload it in the admin console under "Accounts". Only logged-in accounts with a credential are used for decryption.
 
 ## Configuration
 
@@ -72,6 +65,5 @@ Use this project for research only, and only with apps you are licensed to. Use 
 ## Credits
 
 - [ipatool](https://github.com/majd/ipatool) — App Store authentication & IPA downloads
-- [unfaird](https://github.com/lbr77/unfaird) — decryption daemon on the jailbroken device
 - [fairplay-decrypt](https://github.com/EthanArbuckle/fairplay-decrypt) — Offline FairPlay App Store IPA decryption with independent key derivation
 - UI inspired by [decrypt.34306.lol](https://decrypt.34306.lol/)

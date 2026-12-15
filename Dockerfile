@@ -36,13 +36,13 @@ COPY go.mod go.sum ./
 RUN --mount=type=cache,target=/go/pkg/mod \
     --mount=type=cache,target=/root/.cache/go-build \
     go mod download
-COPY cmd/ ./cmd/
+COPY main.go ./
 COPY internal/ ./internal/
 COPY third-party/fairplay/ ./third-party/fairplay/
 COPY --from=web /src/web/dist ./web/dist
 RUN --mount=type=cache,target=/go/pkg/mod \
     --mount=type=cache,target=/root/.cache/go-build \
-    CGO_ENABLED=0 go build -trimpath -ldflags="-s -w -X github.com/ac0d3r/ipa-decrypter/internal/version.Version=${VERSION}" -o /ipa-decrypter ./cmd/server
+    CGO_ENABLED=0 go build -trimpath -ldflags="-s -w -X main.version=${VERSION}" -o /ipa-decrypter .
 
 FROM alpine:3.22
 RUN apk add --no-cache ca-certificates tzdata \

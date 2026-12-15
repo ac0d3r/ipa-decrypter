@@ -1,7 +1,12 @@
 package main
 
 import (
+	"context"
+	"errors"
 	"net/http"
+	"os"
+	"os/signal"
+	"syscall"
 	"time"
 
 	"github.com/ac0d3r/ipa-decrypter/internal/api"
@@ -10,6 +15,9 @@ import (
 	"github.com/ac0d3r/ipa-decrypter/internal/logger"
 	"github.com/ac0d3r/ipa-decrypter/internal/services"
 )
+
+// version is set at link time: -ldflags "-X main.version=<tag>".
+var version = "dev"
 
 func main() {
 	logger.Init()
@@ -27,27 +35,32 @@ func main() {
 
 	svc := services.NewRegistry(cfg, database)
 	if err := svc.Auth.EnsureBootstrapAdmin(); err != nil {
-		log.WithError(err).Fatal("bootstrap admin failed")
+		log.WithError(err).Error("bootstrap admin failed")
+		return
 	}
 	svc.Tasks.RecoverInterrupted()
 
-	srv := &api.Server{
-		Registry: svc,
-		WebDir:   cfg.WebDir,
-	}
-
-	log.WithFields(map[string]any{
-		"listen": cfg.ListenAddr,
-		"data":   cfg.DataDir,
-	}).Info("ipa-decrypter starting")
-
+	srv := &api.Server{Registry: svc, WebDir: cfg.WebDir, Version: version}
 	httpServer := &http.Server{
 		Addr:              cfg.ListenAddr,
 		Handler:           srv.Engine(),
 		ReadHeaderTimeout: 30 * time.Second,
 		IdleTimeout:       120 * time.Second,
 	}
-	if err := httpServer.ListenAndServe(); err != nil {
-		log.WithError(err).Fatal("http server stopped")
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	go func() {
+		<-ctx.Done()
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		_ = httpServer.Shutdown(shutdownCtx)
+	}()
+
+	log.WithFields(map[string]any{"listen": cfg.ListenAddr, "data": cfg.DataDir, "version": version}).Info("ipa-decrypter starting")
+	if err := httpServer.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {
+		log.WithError(err).Error("http server stopped")
+		return
 	}
+	log.Info("ipa-decrypter stopped")
 }

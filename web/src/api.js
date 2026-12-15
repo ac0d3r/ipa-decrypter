@@ -109,10 +109,6 @@ export const adminApi = {
   clearCredential: (id) => request(`/api/v1/admin/accounts/${id}/credential`, { method: 'DELETE' }),
   deleteAccount: (id) => request(`/api/v1/admin/accounts/${id}`, { method: 'DELETE' }),
 
-  listDevices: () => request('/api/v1/admin/devices'),
-  createDevice: (body) => request('/api/v1/admin/devices', { method: 'POST', body: JSON.stringify(body) }),
-  healthDevice: (id) => request(`/api/v1/admin/devices/${id}/health`, { method: 'POST' }),
-  deleteDevice: (id) => request(`/api/v1/admin/devices/${id}`, { method: 'DELETE' }),
 
   listTasks: () => request('/api/v1/admin/tasks'),
   deleteTask: (id) => request(`/api/v1/admin/tasks/${id}`, { method: 'DELETE' }),

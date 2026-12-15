@@ -35,7 +35,6 @@ go.work.sum
 .env
 data/
 bin/
-debs/
 *.tar
 *.deb
 .cache/

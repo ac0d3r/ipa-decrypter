@@ -2,7 +2,7 @@ export const messages = {
   zh: {
     brand: {
       title: 'IPA Decrypter',
-      subtitle: 'Powered by ipatool, unfaird & fairplay-decrypt',
+      subtitle: 'Powered by ipatool & fairplay-decrypt',
     },
     nav: {
       admin: '后台',
@@ -10,7 +10,6 @@ export const messages = {
       back: '前台',
       adminTitle: '后台管理',
       accounts: 'Apple 账号',
-      devices: '解密设备',
       tasks: '任务记录',
       users: '用户管理',
       vouchers: '邀请码',
@@ -155,24 +154,6 @@ export const messages = {
         unknown: '未知',
       },
     },
-    devices: {
-      listTitle: '设备列表',
-      addTitle: '添加设备（unfaird）',
-      name: '名称',
-      host: '设备 IP / 主机名',
-      port: '端口，默认 6347',
-      addProbe: '添加并探测',
-      colName: '名称',
-      colAddress: '地址',
-      colStatus: '状态',
-      colActions: '操作',
-      deleteConfirm: '删除设备 {name}？',
-      status: {
-        online: '在线',
-        offline: '离线',
-        unknown: '未知',
-      },
-    },
     tasks: {
       listTitle: '任务记录',
       colApp: '应用',
@@ -193,7 +174,7 @@ export const messages = {
   en: {
     brand: {
       title: 'IPA Decrypter',
-      subtitle: 'Powered by ipatool, unfaird & fairplay-decrypt',
+      subtitle: 'Powered by ipatool & fairplay-decrypt',
     },
     nav: {
       admin: 'Admin',
@@ -201,7 +182,6 @@ export const messages = {
       back: 'Home',
       adminTitle: 'Admin',
       accounts: 'Apple Accounts',
-      devices: 'Decrypt Devices',
       tasks: 'Tasks',
       users: 'Users',
       vouchers: 'Invite codes',
@@ -343,24 +323,6 @@ export const messages = {
         logged_out: 'Logged out',
         needs_2fa: '2FA required',
         error: 'Error',
-        unknown: 'Unknown',
-      },
-    },
-    devices: {
-      listTitle: 'Devices',
-      addTitle: 'Add device (unfaird)',
-      name: 'Name',
-      host: 'Device IP / hostname',
-      port: 'Port (default 6347)',
-      addProbe: 'Add & probe',
-      colName: 'Name',
-      colAddress: 'Address',
-      colStatus: 'Status',
-      colActions: 'Actions',
-      deleteConfirm: 'Delete device {name}?',
-      status: {
-        online: 'Online',
-        offline: 'Offline',
         unknown: 'Unknown',
       },
     },

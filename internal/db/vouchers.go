@@ -41,17 +41,8 @@ func (d *DB) ListVouchersPage(f VoucherListFilter) ([]Voucher, int64, error) {
 	if err := q.Session(&gorm.Session{}).Count(&total).Error; err != nil {
 		return nil, 0, err
 	}
-	if f.Offset < 0 {
-		f.Offset = 0
-	}
-	if f.Limit < 1 {
-		f.Limit = 20
-	}
 	var out []Voucher
 	err := q.Order("created_at DESC").Offset(f.Offset).Limit(f.Limit).Find(&out).Error
-	if out == nil {
-		out = []Voucher{}
-	}
 	return out, total, err
 }
 
@@ -61,9 +52,6 @@ func (d *DB) ListVoucherRedeemers() ([]User, error) {
 		Where("redeemed_at IS NOT NULL AND user_id != ''")
 	var users []User
 	err := d.gorm.Where("id IN (?)", sub).Order("username ASC").Find(&users).Error
-	if users == nil {
-		users = []User{}
-	}
 	return users, err
 }
 

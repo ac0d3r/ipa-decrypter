@@ -1,4 +1,0 @@
-[submodule "unfaird"]
-	path = third-party/unfaird
-	url = https://github.com/lbr77/unfaird
-	ignore = dirty

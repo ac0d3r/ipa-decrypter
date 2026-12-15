@@ -14,22 +14,24 @@ import (
 const (
 	sessionCookie = "session"
 	userKey       = "user"
-	userIDKey     = "user_id"
 )
 
-func setUser(c *gin.Context, u db.User) {
+func setUser(c *gin.Context, u *db.User) {
 	c.Set(userKey, u)
-	c.Set(userIDKey, u.ID)
 }
 
-func currentUser(c *gin.Context) db.User {
+// currentUser returns the user set by requireAuth/requireAdmin, or nil.
+func currentUser(c *gin.Context) *db.User {
 	v, _ := c.Get(userKey)
-	u, _ := v.(db.User)
+	u, _ := v.(*db.User)
 	return u
 }
 
 func currentUserID(c *gin.Context) string {
-	return c.GetString(userIDKey)
+	if u := currentUser(c); u != nil {
+		return u.ID
+	}
+	return ""
 }
 
 func sessionToken(c *gin.Context) string {
@@ -37,8 +39,8 @@ func sessionToken(c *gin.Context) string {
 		return token
 	}
 	auth := c.GetHeader("Authorization")
-	if strings.HasPrefix(strings.ToLower(auth), "bearer ") {
-		return strings.TrimSpace(auth[7:])
+	if len(auth) > len("bearer ") && strings.EqualFold(auth[:len("bearer ")], "bearer ") {
+		return strings.TrimSpace(auth[len("bearer "):])
 	}
 	return ""
 }
@@ -51,7 +53,7 @@ func (s *Server) requireAuth() gin.HandlerFunc {
 			c.Abort()
 			return
 		}
-		setUser(c, u)
+		setUser(c, &u)
 		c.Next()
 	}
 }
@@ -68,7 +70,7 @@ func (s *Server) requireAdmin() gin.HandlerFunc {
 			c.Abort()
 			return
 		}
-		setUser(c, u)
+		setUser(c, &u)
 		c.Next()
 	}
 }
@@ -76,7 +78,7 @@ func (s *Server) requireAdmin() gin.HandlerFunc {
 func (s *Server) registerAuthRoutes(r gin.IRouter) {
 	auth := r.Group("/api/v1/auth")
 	auth.POST("/login", s.handleLogin)
-	auth.POST("/register", s.rateLimit(registerRateMax), s.handleRegister)
+	auth.POST("/register", s.handleRegister)
 	auth.POST("/logout", s.handleLogout)
 	auth.GET("/me", s.requireAuth(), s.handleMe)
 }
@@ -105,12 +107,15 @@ func (s *Server) handleLogin(c *gin.Context) {
 		return
 	}
 	setSessionCookie(c, result.Token, result.ExpiresAt)
+	c.JSON(http.StatusOK, sessionJSON(result))
+}
 
-	c.JSON(http.StatusOK, gin.H{
-		"username":   result.Username,
-		"is_admin":   result.IsAdmin,
-		"expires_at": result.ExpiresAt,
-	})
+func sessionJSON(r services.LoginResult) gin.H {
+	return gin.H{
+		"username":   r.Username,
+		"is_admin":   r.IsAdmin,
+		"expires_at": r.ExpiresAt,
+	}
 }
 
 func (s *Server) handleRegister(c *gin.Context) {
@@ -131,11 +136,7 @@ func (s *Server) handleRegister(c *gin.Context) {
 		return
 	}
 	setSessionCookie(c, result.Token, result.ExpiresAt)
-	c.JSON(http.StatusCreated, gin.H{
-		"username":   result.Username,
-		"is_admin":   result.IsAdmin,
-		"expires_at": result.ExpiresAt,
-	})
+	c.JSON(http.StatusCreated, sessionJSON(result))
 }
 
 func (s *Server) handleLogout(c *gin.Context) {
@@ -146,6 +147,10 @@ func (s *Server) handleLogout(c *gin.Context) {
 
 func (s *Server) handleMe(c *gin.Context) {
 	u := currentUser(c)
+	if u == nil {
+		writeErr(c, errStatus(http.StatusUnauthorized, "unauthorized"))
+		return
+	}
 	payload := gin.H{
 		"username": u.Username,
 		"is_admin": u.IsAdmin,

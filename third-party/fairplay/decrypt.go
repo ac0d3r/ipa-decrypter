@@ -1,11 +1,12 @@
-// High-level IPA decryption flow, ported from fairplay-decrypt's
-// decrypt.py: scan a ZIP for SUPF-protected binaries, decrypt each with
-// the account credential, and rewrite the archive with the results.
 package fairplay
+
+// High-level IPA flow, ported from fairplay-decrypt's decrypt.py: scan the
+// ZIP for SUPF-protected binaries, decrypt each with the account
+// credential, and rewrite the archive with the results.
 
 import (
 	"archive/zip"
-	"bytes"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -14,8 +15,8 @@ import (
 	"strings"
 )
 
-// ProgressFunc receives per-binary progress lines, e.g. "03/12 pages=842
-// Payload/App.app/SC_Info/Binary". Mirrors decrypt.py's stdout prints.
+// ProgressFunc receives per-binary progress lines such as
+// "03/12 pages=842 Payload/App.app/App".
 type ProgressFunc func(line string)
 
 // DecryptIPA decrypts the FairPlay-encrypted arm64 binaries inside ipaPath
@@ -24,17 +25,14 @@ type ProgressFunc func(line string)
 // pages.
 func DecryptIPA(ipaPath, outputPath string, credential []byte, progress ProgressFunc) (int, error) {
 	if len(credential) != 16 {
-		return 0, fmt.Errorf("credential must contain exactly 16 bytes")
-	}
-	if _, err := os.Stat(ipaPath); err != nil {
-		return 0, fmt.Errorf("input IPA missing: %w", err)
+		return 0, errors.New("credential must contain exactly 16 bytes")
 	}
 	if _, err := os.Stat(outputPath); err == nil {
-		return 0, fmt.Errorf("output already exists; never overwrite it")
+		return 0, errors.New("output already exists; never overwrite it")
 	}
 	if abs, err := filepath.Abs(outputPath); err == nil {
 		if absIn, errIn := filepath.Abs(ipaPath); errIn == nil && abs == absIn {
-			return 0, fmt.Errorf("input and output must differ")
+			return 0, errors.New("input and output must differ")
 		}
 	}
 
@@ -49,7 +47,7 @@ func DecryptIPA(ipaPath, outputPath string, credential []byte, progress Progress
 		names[f.Name] = true
 	}
 	if len(names) != len(reader.File) {
-		return 0, fmt.Errorf("input ZIP has duplicate member names")
+		return 0, errors.New("input ZIP has duplicate member names")
 	}
 
 	type planEntry struct {
@@ -85,7 +83,7 @@ func DecryptIPA(ipaPath, outputPath string, credential []byte, progress Progress
 			return 0, err
 		}
 		if _, err := Arm64EncryptionInfo(source); err != nil {
-			if strings.HasPrefix(err.Error(), "unsupported cryptid/size: 0,") {
+			if errors.Is(err, ErrNotEncrypted) {
 				continue
 			}
 			return 0, err
@@ -113,20 +111,22 @@ func DecryptIPA(ipaPath, outputPath string, credential []byte, progress Progress
 		})
 	}
 	if len(plan) == 0 {
-		return 0, fmt.Errorf("no encrypted arm64 binaries with supported SINF/SUPF")
+		return 0, errors.New("no encrypted arm64 binaries with supported SINF/SUPF")
 	}
 
+	// Each source buffer was read for this call alone, so decrypt it in
+	// place instead of holding a second copy of every binary.
 	replacements := make(map[string][]byte, len(plan))
 	totalPages := 0
-	for ordinal, entry := range plan {
-		result, pages, err := DecryptBinary(entry.source, entry.sinf, entry.supf, credential)
+	for i, entry := range plan {
+		pages, err := decryptInPlace(entry.source, entry.sinf, entry.supf, credential)
 		if err != nil {
 			return 0, fmt.Errorf("%s: %w", entry.binaryPath, err)
 		}
-		replacements[entry.binaryPath] = result
+		replacements[entry.binaryPath] = entry.source
 		totalPages += pages
 		if progress != nil {
-			progress(fmt.Sprintf("%02d/%d pages=%d %s", ordinal+1, len(plan), pages, entry.binaryPath))
+			progress(fmt.Sprintf("%02d/%d pages=%d %s", i+1, len(plan), pages, entry.binaryPath))
 		}
 	}
 
@@ -236,7 +236,8 @@ func readZipMember(r *zip.Reader, name string) ([]byte, error) {
 }
 
 // writeZip copies every member, swapping in decrypted replacements, and
-// renames the provisional archive into place atomically.
+// renames the provisional archive into place atomically. Unchanged members
+// are copied in their compressed form without recompression.
 func writeZip(r *zip.Reader, replacements map[string][]byte, outputPath string) error {
 	dir := filepath.Dir(outputPath)
 	if err := os.MkdirAll(dir, 0o750); err != nil {
@@ -254,15 +255,15 @@ func writeZip(r *zip.Reader, replacements map[string][]byte, outputPath string) 
 
 	writer := zip.NewWriter(provisional)
 	for _, f := range r.File {
-		header := f.FileHeader
-		if f.FileInfo().IsDir() || strings.HasSuffix(f.Name, "/") {
-			// Directory entries carry no data.
-			if _, err := writer.CreateHeader(&header); err != nil {
-				return fmt.Errorf("write %s: %w", f.Name, err)
+		data, ok := replacements[f.Name]
+		if !ok {
+			if err := writer.Copy(f); err != nil {
+				return fmt.Errorf("copy %s: %w", f.Name, err)
 			}
 			continue
 		}
-		// Recompress every member; sizes and CRC are recomputed.
+		// Sizes and CRC are recomputed for the replaced content.
+		header := f.FileHeader
 		header.CompressedSize64 = 0
 		header.UncompressedSize64 = 0
 		header.CRC32 = 0
@@ -270,26 +271,8 @@ func writeZip(r *zip.Reader, replacements map[string][]byte, outputPath string) 
 		if err != nil {
 			return fmt.Errorf("write %s: %w", f.Name, err)
 		}
-		var source io.Reader
-		var member io.ReadCloser
-		if data, ok := replacements[f.Name]; ok {
-			source = bytes.NewReader(data)
-		} else {
-			m, err := r.Open(f.Name)
-			if err != nil {
-				return fmt.Errorf("read %s: %w", f.Name, err)
-			}
-			member = m
-			source = member
-		}
-		if _, err := io.Copy(entry, source); err != nil {
-			_ = member.Close()
+		if _, err := entry.Write(data); err != nil {
 			return fmt.Errorf("write %s: %w", f.Name, err)
-		}
-		if member != nil {
-			if err := member.Close(); err != nil {
-				return fmt.Errorf("close %s: %w", f.Name, err)
-			}
 		}
 	}
 	if err := writer.Close(); err != nil {

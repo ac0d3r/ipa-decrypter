@@ -6,8 +6,6 @@
 
 bin/
 data/
-debs/
-third-party/unfaird/
 
 web/node_modules/
 web/dist/

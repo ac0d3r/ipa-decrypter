@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -32,24 +33,22 @@ func testTasks(t *testing.T) (*TaskService, *db.DB) {
 	if err := os.MkdirAll(cfg.DecryptedDir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	s := NewTaskService(cfg, database, NewAccountService(cfg, database), NewDeviceService(database))
+	s := NewTaskService(cfg, database, NewAccountService(cfg, database))
 	t.Cleanup(func() { waitIdle(t, s) })
 	return s, database
 }
 
-func seedAccountDevice(t *testing.T, database *db.DB) {
+// seedAccount adds a logged-in "us" account, with a (placeholder)
+// FairPlay credential when withCredential is set.
+func seedAccount(t *testing.T, database *db.DB, withCredential bool) {
 	t.Helper()
-	now := time.Now().UTC()
-	if err := database.CreateAccount(db.AccountRow{Account: db.Account{
-		ID: "acc-us", Email: "a@example.com", Region: "us", Status: "logged_in",
-		CreatedAt: now, UpdatedAt: now,
-	}}); err != nil {
-		t.Fatal(err)
+	row := db.AccountRow{Account: db.Account{
+		ID: "acc-us", Email: "a@example.com", Region: "us", Status: db.AccountLoggedIn,
+	}}
+	if withCredential {
+		row.CredentialEnc = "placeholder"
 	}
-	if err := database.CreateDevice(db.Device{
-		ID: "dev-1", Name: "d", Host: "127.0.0.1", Port: 6347, Status: "online",
-		CreatedAt: now, UpdatedAt: now,
-	}); err != nil {
+	if err := database.CreateAccount(&row); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -85,7 +84,7 @@ func TestDeleteTaskRemovesFiles(t *testing.T) {
 		Status: "completed", OutputPath: out, EncryptedPath: enc,
 		Logs: []string{}, CreatedAt: now, UpdatedAt: now,
 	}
-	if err := database.CreateTask(existing); err != nil {
+	if err := database.CreateTask(&existing); err != nil {
 		t.Fatal(err)
 	}
 
@@ -110,7 +109,7 @@ func TestDeleteActiveTaskRejected(t *testing.T) {
 		ID: uuid.NewString(), BundleID: "com.app", AppName: "App", Region: "us",
 		Status: "queued", Logs: []string{}, CreatedAt: now, UpdatedAt: now,
 	}
-	if err := database.CreateTask(existing); err != nil {
+	if err := database.CreateTask(&existing); err != nil {
 		t.Fatal(err)
 	}
 
@@ -140,7 +139,7 @@ func TestRequestReusesActiveTask(t *testing.T) {
 		ExternalVersionID: "v1", Status: "downloading", Logs: []string{},
 		CreatedAt: now, UpdatedAt: now,
 	}
-	if err := database.CreateTask(existing); err != nil {
+	if err := database.CreateTask(&existing); err != nil {
 		t.Fatal(err)
 	}
 	s.running.Store(existing.ID, struct{}{})
@@ -167,7 +166,7 @@ func TestRequestReusesCompletedTask(t *testing.T) {
 		ExternalVersionID: "v3", DisplayVersion: "1.2.3", Status: "completed",
 		OutputPath: out, Logs: []string{}, CreatedAt: now, UpdatedAt: now,
 	}
-	if err := database.CreateTask(existing); err != nil {
+	if err := database.CreateTask(&existing); err != nil {
 		t.Fatal(err)
 	}
 
@@ -193,7 +192,7 @@ func TestRequestReusesCompletedTask(t *testing.T) {
 
 func TestRequestDoesNotReuseCompletedWithoutVersion(t *testing.T) {
 	s, database := testTasks(t)
-	seedAccountDevice(t, database)
+	seedAccount(t, database, true)
 	out := filepath.Join(s.cfg.DecryptedDir, "old.ipa")
 	if err := os.WriteFile(out, []byte("ipa"), 0o600); err != nil {
 		t.Fatal(err)
@@ -204,7 +203,7 @@ func TestRequestDoesNotReuseCompletedWithoutVersion(t *testing.T) {
 		Status: "completed", OutputPath: out, Logs: []string{},
 		CreatedAt: now, UpdatedAt: now,
 	}
-	if err := database.CreateTask(existing); err != nil {
+	if err := database.CreateTask(&existing); err != nil {
 		t.Fatal(err)
 	}
 
@@ -222,7 +221,7 @@ func TestRequestDoesNotReuseCompletedWithoutVersion(t *testing.T) {
 
 func TestRequestCompletedMissingFileCreatesNew(t *testing.T) {
 	s, database := testTasks(t)
-	seedAccountDevice(t, database)
+	seedAccount(t, database, true)
 	now := time.Now().UTC()
 	existing := db.Task{
 		ID: uuid.NewString(), BundleID: "com.app", AppName: "App", Region: "us",
@@ -230,7 +229,7 @@ func TestRequestCompletedMissingFileCreatesNew(t *testing.T) {
 		OutputPath: filepath.Join(s.cfg.DecryptedDir, "missing.ipa"),
 		Logs:       []string{}, CreatedAt: now, UpdatedAt: now,
 	}
-	if err := database.CreateTask(existing); err != nil {
+	if err := database.CreateTask(&existing); err != nil {
 		t.Fatal(err)
 	}
 
@@ -248,7 +247,7 @@ func TestRequestCompletedMissingFileCreatesNew(t *testing.T) {
 
 func TestRequestRetriesFailedWithEncryptedIPA(t *testing.T) {
 	s, database := testTasks(t)
-	seedAccountDevice(t, database)
+	seedAccount(t, database, true)
 
 	enc := filepath.Join(s.cfg.IPAsDir, "old.ipa")
 	if err := os.WriteFile(enc, []byte("ipa"), 0o600); err != nil {
@@ -257,11 +256,11 @@ func TestRequestRetriesFailedWithEncryptedIPA(t *testing.T) {
 	now := time.Now().UTC()
 	failed := db.Task{
 		ID: uuid.NewString(), BundleID: "com.app", AppName: "App", Region: "us",
-		ExternalVersionID: "v2", Status: "failed", EncryptedPath: enc,
-		Error: "unfaird exit code 1", Logs: []string{"failed"},
+		ExternalVersionID: "v2", Status: "failed", EncryptedPath: enc, AccountID: "acc-us",
+		Error: "fairplay decrypt: boom", Logs: []string{"failed"},
 		CreatedAt: now, UpdatedAt: now,
 	}
-	if err := database.CreateTask(failed); err != nil {
+	if err := database.CreateTask(&failed); err != nil {
 		t.Fatal(err)
 	}
 
@@ -284,7 +283,7 @@ func TestRequestConcurrentSameVersionCreatesOnce(t *testing.T) {
 		ID: uuid.NewString(), BundleID: "com.app", AppName: "App", Region: "us",
 		Status: "queued", Logs: []string{}, CreatedAt: now, UpdatedAt: now,
 	}
-	if err := database.CreateTask(existing); err != nil {
+	if err := database.CreateTask(&existing); err != nil {
 		t.Fatal(err)
 	}
 	s.running.Store(existing.ID, struct{}{})
@@ -322,9 +321,18 @@ func TestRequestConcurrentSameVersionCreatesOnce(t *testing.T) {
 	}
 }
 
-func TestRequestNeedsAccountAndDevice(t *testing.T) {
+func TestRequestNeedsAccount(t *testing.T) {
 	s, _ := testTasks(t)
 	if _, err := s.Request(TaskRequestInput{BundleID: "com.app", Region: "us"}); err == nil {
 		t.Fatal("expected no account error")
+	}
+}
+
+func TestRequestNeedsCredential(t *testing.T) {
+	s, database := testTasks(t)
+	seedAccount(t, database, false)
+	_, err := s.Request(TaskRequestInput{BundleID: "com.app", Region: "us"})
+	if err == nil || !strings.Contains(err.Error(), "credential") {
+		t.Fatalf("err = %v, want missing-credential error", err)
 	}
 }

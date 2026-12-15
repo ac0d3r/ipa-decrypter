@@ -17,13 +17,13 @@ func (s *Server) registerPublicRoutes(r gin.IRouter) {
 	v1.GET("/queue", s.handleQueue)
 	v1.GET("/cache", s.handleCache)
 	v1.GET("/regions", s.handleRegions)
-	v1.GET("/search", s.rateLimit(searchRateMax), s.handleSearch)
+	v1.GET("/search", s.handleSearch)
 
 	authed := v1.Group("", s.requireAuth())
-	authed.GET("/versions", s.rateLimit(versionRateMax), s.handleVersions)
-	authed.POST("/request", s.rateLimit(coreAPIRateMax), s.handleRequest)
+	authed.GET("/versions", s.handleVersions)
+	authed.POST("/request", s.handleRequest)
 	authed.GET("/tasks/:id", s.handleTask)
-	authed.GET("/tasks/:id/file", s.rateLimit(coreAPIRateMax), s.handleTaskFile)
+	authed.GET("/tasks/:id/file", s.handleTaskFile)
 }
 
 func (s *Server) handleSearch(c *gin.Context) {
@@ -37,10 +37,10 @@ func (s *Server) handleSearch(c *gin.Context) {
 	)
 	switch {
 	case bundleID != "":
-		results, err = itunes.Lookup(bundleID, region)
+		results, err = itunes.Lookup(c.Request.Context(), bundleID, region)
 	case q != "":
 		limit, _ := strconv.Atoi(c.Query("limit"))
-		results, err = itunes.Search(q, region, limit)
+		results, err = itunes.Search(c.Request.Context(), q, region, limit)
 	default:
 		writeErr(c, errStatus(http.StatusBadRequest, "bundle_id or q required"))
 		return
@@ -58,9 +58,6 @@ func (s *Server) handleRegions(c *gin.Context) {
 		writeErr(c, err)
 		return
 	}
-	if regions == nil {
-		regions = []db.RegionInfo{}
-	}
 	c.JSON(http.StatusOK, gin.H{"regions": regions})
 }
 
@@ -70,7 +67,7 @@ func (s *Server) handleVersions(c *gin.Context) {
 	appID, _ := strconv.ParseInt(c.Query("app_id"), 10, 64)
 	offset, _ := strconv.Atoi(c.Query("offset"))
 	limit, _ := strconv.Atoi(c.Query("limit"))
-	page, err := s.Versions.ListPage(bundleID, region, appID, offset, limit)
+	page, err := s.Versions.ListPage(c.Request.Context(), bundleID, region, appID, offset, limit)
 	if err != nil {
 		writeErr(c, err)
 		return
@@ -106,24 +103,17 @@ func (s *Server) handleQueue(c *gin.Context) {
 }
 
 func (s *Server) handleCache(c *gin.Context) {
-	bundleIDs := strings.TrimSpace(c.Query("bundle_ids"))
-	if bundleIDs != "" {
-		region := strings.ToLower(strings.TrimSpace(c.Query("region")))
-		ids := strings.Split(bundleIDs, ",")
-		var trimmed []string
-		for _, id := range ids {
-			id = strings.TrimSpace(id)
-			if id != "" {
-				trimmed = append(trimmed, id)
+	if bundleIDs := strings.TrimSpace(c.Query("bundle_ids")); bundleIDs != "" {
+		var ids []string
+		for id := range strings.SplitSeq(bundleIDs, ",") {
+			if id = strings.TrimSpace(id); id != "" {
+				ids = append(ids, id)
 			}
 		}
-		byBundle, err := s.Tasks.CachedByBundles(region, trimmed)
+		byBundle, err := s.Tasks.CachedByBundles(strings.TrimSpace(c.Query("region")), ids)
 		if err != nil {
 			writeErr(c, err)
 			return
-		}
-		if byBundle == nil {
-			byBundle = map[string][]db.Task{}
 		}
 		c.JSON(http.StatusOK, gin.H{"by_bundle": byBundle})
 		return
@@ -157,7 +147,7 @@ func (s *Server) handleTaskFile(c *gin.Context) {
 		writeErr(c, err)
 		return
 	}
-	if t.Status != "completed" || t.OutputPath == "" {
+	if t.Status != db.TaskCompleted || t.OutputPath == "" {
 		writeErr(c, errStatus(http.StatusConflict, "task not ready"))
 		return
 	}
