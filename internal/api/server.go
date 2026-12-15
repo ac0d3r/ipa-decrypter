@@ -3,29 +3,25 @@ package api
 import (
 	"net/http"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 
 	"github.com/ac0d3r/ipa-decrypter/internal/services"
-	"github.com/ac0d3r/ipa-decrypter/internal/version"
 	"github.com/gin-gonic/gin"
 )
-
-func init() {
-	gin.SetMode(gin.ReleaseMode)
-}
 
 type Server struct {
 	*services.Registry
 	WebDir  string
-	limiter *rateLimiter
+	Version string // reported by /health
 }
 
+// Engine builds the HTTP handler: the JSON API plus the SPA in WebDir.
 func (s *Server) Engine() *gin.Engine {
+	gin.SetMode(gin.ReleaseMode)
 	r := gin.New()
 	r.Use(gin.Recovery())
-
-	s.limiter = newRateLimiter()
 
 	r.GET("/health", s.handleHealth)
 
@@ -51,15 +47,16 @@ func (s *Server) handleNoRoute(c *gin.Context) {
 		c.Status(http.StatusNotFound)
 		return
 	}
-	rel := strings.TrimPrefix(filepath.Clean(c.Request.URL.Path), "/")
-	path := filepath.Join(s.WebDir, rel)
-	if info, err := os.Stat(path); err == nil && !info.IsDir() {
-		c.File(path)
+	// Serve the static file if it exists; otherwise fall back to the SPA
+	// entry point. Clean on a rooted path removes any "..".
+	file := filepath.Join(s.WebDir, filepath.FromSlash(path.Clean("/"+c.Request.URL.Path)))
+	if info, err := os.Stat(file); err == nil && info.Mode().IsRegular() {
+		c.File(file)
 		return
 	}
 	c.File(filepath.Join(s.WebDir, "index.html"))
 }
 
 func (s *Server) handleHealth(c *gin.Context) {
-	c.JSON(http.StatusOK, gin.H{"status": "ok", "service": "ipa-decrypter", "version": version.Version})
+	c.JSON(http.StatusOK, gin.H{"status": "ok", "service": "ipa-decrypter", "version": s.Version})
 }

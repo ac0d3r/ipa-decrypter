@@ -1,12 +1,13 @@
 package util
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 )
 
-// codes mirrors ipatool's storeFront → country mapping (country → numeric id).
-var codes = map[string]string{
+// storeFronts mirrors ipatool's storefront mapping (country → numeric id).
+var storeFronts = map[string]string{
 	"AE": "143481", "AG": "143540", "AI": "143538", "AL": "143575", "AM": "143524",
 	"AO": "143564", "AR": "143505", "AT": "143445", "AU": "143460", "AZ": "143568",
 	"BB": "143541", "BD": "143490", "BE": "143446", "BG": "143526", "BH": "143559",
@@ -36,16 +37,25 @@ var codes = map[string]string{
 	"VG": "143543", "VN": "143471", "YE": "143571", "ZA": "143472",
 }
 
+// countryByStoreFront is the inverse of storeFronts.
+var countryByStoreFront = func() map[string]string {
+	m := make(map[string]string, len(storeFronts))
+	for country, id := range storeFronts {
+		m[id] = strings.ToLower(country)
+	}
+	return m
+}()
+
+// CountryFromStoreFront maps an Apple storefront such as "143441-1,29" to a
+// lowercase country code.
 func CountryFromStoreFront(storeFront string) (string, error) {
 	storeFront = strings.TrimSpace(storeFront)
 	if storeFront == "" {
-		return "", fmt.Errorf("empty storeFront")
+		return "", errors.New("empty storeFront")
 	}
-	id := strings.Split(storeFront, "-")[0]
-	for country, code := range codes {
-		if code == id {
-			return strings.ToLower(country), nil
-		}
+	id, _, _ := strings.Cut(storeFront, "-")
+	if country, ok := countryByStoreFront[id]; ok {
+		return country, nil
 	}
 	return "", fmt.Errorf("unknown storeFront %q", storeFront)
 }

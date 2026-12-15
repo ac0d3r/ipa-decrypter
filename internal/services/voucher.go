@@ -2,6 +2,7 @@ package services
 
 import (
 	"crypto/rand"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -13,7 +14,7 @@ import (
 )
 
 const (
-	voucherAlphabet = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ"
+	voucherAlphabet = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ" // 32 symbols
 	voucherRawLen   = 8
 	voucherMaxBatch = 50
 	voucherPageSize = 20
@@ -28,11 +29,12 @@ type VoucherCreated struct {
 	Codes []string `json:"codes"`
 }
 
+// VoucherView is a voucher as listed in the admin console. A redeemed
+// voucher without RedeemedUsername was used by a since-deleted user.
 type VoucherView struct {
 	ID               string     `json:"id"`
 	Code             string     `json:"code"`
 	Redeemed         bool       `json:"redeemed"`
-	UserID           string     `json:"user_id,omitempty"`
 	RedeemedUsername string     `json:"redeemed_username,omitempty"`
 	RedeemedAt       *time.Time `json:"redeemed_at,omitempty"`
 	CreatedAt        time.Time  `json:"created_at"`
@@ -49,73 +51,48 @@ func (s *AuthService) CreateVouchers(in VoucherCreateInput) (VoucherCreated, err
 			return VoucherCreated{}, err
 		}
 		if err := s.db.CreateVouchers(items); err != nil {
-			if isUniqueViolation(err) {
+			if isDuplicate(err) {
 				continue
 			}
 			return VoucherCreated{}, err
 		}
 		return VoucherCreated{Codes: codes}, nil
 	}
-	return VoucherCreated{}, fmt.Errorf("failed to allocate unique voucher codes")
+	return VoucherCreated{}, errors.New("failed to allocate unique voucher codes")
 }
 
 type VoucherListQuery struct {
-	Status string
-	UserID string
+	Status string // "", "unused" or "used"
 	Offset int
 	Limit  int
 }
 
-type VoucherRedeemer struct {
-	ID       string `json:"id"`
-	Username string `json:"username"`
-}
-
 type VoucherListPage struct {
-	Items  []VoucherView     `json:"items"`
-	Users  []VoucherRedeemer `json:"users,omitempty"`
-	Total  int               `json:"total"`
-	Offset int               `json:"offset"`
-	Limit  int               `json:"limit"`
+	Items  []VoucherView `json:"items"`
+	Total  int           `json:"total"`
+	Offset int           `json:"offset"`
+	Limit  int           `json:"limit"`
 }
 
 func (s *AuthService) ListVouchers(q VoucherListQuery) (VoucherListPage, error) {
-	if q.Offset < 0 {
-		q.Offset = 0
+	var filter db.VoucherFilter
+	switch strings.ToLower(strings.TrimSpace(q.Status)) {
+	case "":
+		filter = db.AllVouchers
+	case "unused":
+		filter = db.UnusedVouchers
+	case "used":
+		filter = db.UsedVouchers
+	default:
+		return VoucherListPage{}, errors.New("invalid status")
 	}
+	q.Offset = max(q.Offset, 0)
 	if q.Limit <= 0 {
 		q.Limit = voucherPageSize
 	}
-	if q.Limit > voucherMaxPage {
-		q.Limit = voucherMaxPage
-	}
+	q.Limit = min(q.Limit, voucherMaxPage)
 
-	f := db.VoucherListFilter{Offset: q.Offset, Limit: q.Limit}
-	page := VoucherListPage{Items: []VoucherView{}, Offset: q.Offset, Limit: q.Limit}
-
-	switch strings.ToLower(strings.TrimSpace(q.Status)) {
-	case "", "all":
-	case "unused":
-		f.Unused = true
-	case "used":
-		f.Used = true
-	case "user":
-		f.Used = true
-		users, err := s.voucherRedeemers()
-		if err != nil {
-			return VoucherListPage{}, err
-		}
-		page.Users = users
-		userID := strings.TrimSpace(q.UserID)
-		if userID == "" {
-			return page, nil
-		}
-		f.UserIDs = []string{userID}
-	default:
-		return VoucherListPage{}, fmt.Errorf("invalid status")
-	}
-
-	items, total, err := s.db.ListVouchersPage(f)
+	items, total, err := s.db.ListVouchersPage(filter, q.Offset, q.Limit)
 	if err != nil {
 		return VoucherListPage{}, err
 	}
@@ -123,28 +100,14 @@ func (s *AuthService) ListVouchers(q VoucherListQuery) (VoucherListPage, error) 
 	if err != nil {
 		return VoucherListPage{}, err
 	}
-	page.Items = views
-	page.Total = int(total)
-	return page, nil
-}
-
-func (s *AuthService) voucherRedeemers() ([]VoucherRedeemer, error) {
-	users, err := s.db.ListVoucherRedeemers()
-	if err != nil {
-		return nil, err
-	}
-	out := make([]VoucherRedeemer, 0, len(users))
-	for i := range users {
-		out = append(out, VoucherRedeemer{ID: users[i].ID, Username: users[i].Username})
-	}
-	return out, nil
+	return VoucherListPage{Items: views, Total: int(total), Offset: q.Offset, Limit: q.Limit}, nil
 }
 
 func (s *AuthService) toVoucherViews(items []db.Voucher) ([]VoucherView, error) {
 	userIDs := make([]string, 0, len(items))
-	for _, v := range items {
-		if v.UserID != "" {
-			userIDs = append(userIDs, v.UserID)
+	for i := range items {
+		if items[i].UserID != "" {
+			userIDs = append(userIDs, items[i].UserID)
 		}
 	}
 	users, err := s.db.GetUsersByIDs(userIDs)
@@ -156,7 +119,8 @@ func (s *AuthService) toVoucherViews(items []db.Voucher) ([]VoucherView, error) 
 		names[users[i].ID] = users[i].Username
 	}
 	out := make([]VoucherView, 0, len(items))
-	for _, v := range items {
+	for i := range items {
+		v := &items[i]
 		row := VoucherView{
 			ID:        v.ID,
 			Code:      v.Code,
@@ -164,7 +128,6 @@ func (s *AuthService) toVoucherViews(items []db.Voucher) ([]VoucherView, error) 
 			CreatedAt: v.CreatedAt,
 		}
 		if v.Used() {
-			row.UserID = v.UserID
 			row.RedeemedUsername = names[v.UserID]
 			row.RedeemedAt = v.RedeemedAt
 		}
@@ -188,17 +151,17 @@ func (s *AuthService) Register(in RegisterInput) (LoginResult, error) {
 	if err != nil {
 		return LoginResult{}, err
 	}
-	u, err := s.newUser(in.Username, in.Password, false)
+	u, err := newUser(in.Username, in.Password, false)
 	if err != nil {
 		return LoginResult{}, err
 	}
 	if err := s.db.RedeemVoucherForNewUser(code, &u); err != nil {
-		if isUniqueViolation(err) {
-			return LoginResult{}, fmt.Errorf("username already exists")
+		if isDuplicate(err) {
+			return LoginResult{}, ErrUsernameTaken
 		}
 		return LoginResult{}, err
 	}
-	return s.Login(u.Username, in.Password)
+	return s.startSession(&u)
 }
 
 func generateVoucherBatch(count int) ([]db.Voucher, []string, error) {
@@ -223,38 +186,29 @@ func generateVoucherBatch(count int) ([]db.Voucher, []string, error) {
 	return items, codes, nil
 }
 
+// generateVoucherCode returns a random "XXXX-XXXX" code. 256 is a multiple
+// of the 32-symbol alphabet, so reducing a random byte modulo it is unbiased.
 func generateVoucherCode() (string, error) {
-	out := make([]byte, 0, voucherRawLen)
-	for len(out) < voucherRawLen {
-		var b [1]byte
-		if _, err := rand.Read(b[:]); err != nil {
-			return "", err
-		}
-		// Reject modulo bias: len(voucherAlphabet)*7 == 231 < 256.
-		if int(b[0]) >= len(voucherAlphabet)*7 {
-			continue
-		}
-		out = append(out, voucherAlphabet[int(b[0])%len(voucherAlphabet)])
+	var b [voucherRawLen]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return "", err
 	}
-	return string(out[:4]) + "-" + string(out[4:]), nil
+	for i := range b {
+		b[i] = voucherAlphabet[int(b[i])%len(voucherAlphabet)]
+	}
+	return string(b[:4]) + "-" + string(b[4:]), nil
 }
 
 func parseVoucherCode(code string) (string, error) {
-	var b strings.Builder
-	for _, r := range strings.ToUpper(strings.TrimSpace(code)) {
+	n := strings.Map(func(r rune) rune {
 		if r == '-' || unicode.IsSpace(r) {
-			continue
+			return -1
 		}
-		b.WriteRune(r)
-	}
-	n := b.String()
-	if len(n) != voucherRawLen {
+		return unicode.ToUpper(r)
+	}, code)
+	invalid := func(r rune) bool { return !strings.ContainsRune(voucherAlphabet, r) }
+	if len(n) != voucherRawLen || strings.ContainsFunc(n, invalid) {
 		return "", db.ErrVoucherInvalid
-	}
-	for _, r := range n {
-		if !strings.ContainsRune(voucherAlphabet, r) {
-			return "", db.ErrVoucherInvalid
-		}
 	}
 	return n[:4] + "-" + n[4:], nil
 }

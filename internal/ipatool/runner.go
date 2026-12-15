@@ -4,13 +4,12 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	"fmt"
 	"os"
 	"os/exec"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
-	"time"
 
 	"github.com/ac0d3r/ipa-decrypter/internal/logger"
 )
@@ -37,7 +36,7 @@ func (r Runner) run(ctx context.Context, homeDir string, verbose bool, args ...s
 		r.Bin = "ipatool"
 	}
 	if homeDir == "" {
-		return Result{}, fmt.Errorf("home dir required")
+		return Result{}, errors.New("home dir required")
 	}
 	if err := os.MkdirAll(homeDir, 0o700); err != nil {
 		return Result{}, err
@@ -52,12 +51,11 @@ func (r Runner) run(ctx context.Context, homeDir string, verbose bool, args ...s
 	if verbose {
 		global = append(global, "--verbose")
 	}
-	full := append(slices.Clone(global), args...)
 
-	cmd := exec.CommandContext(ctx, r.Bin, full...)
+	cmd := exec.CommandContext(ctx, r.Bin, append(global, args...)...)
 	env := append(os.Environ(), "HOME="+homeDir)
-	// On Linux, keyring may try SecretService over D-Bus; force it unavailable so
-	// --keyring-backend file is used. Unnecessary on macOS/Windows.
+	// On Linux the keyring may try SecretService over D-Bus; make it
+	// unreachable so the file backend is used.
 	if runtime.GOOS == "linux" {
 		env = append(env, "DBUS_SESSION_BUS_ADDRESS=unix:path=/nonexistent")
 	}
@@ -72,19 +70,14 @@ func (r Runner) run(ctx context.Context, homeDir string, verbose bool, args ...s
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
 	err := cmd.Run()
-	res := Result{
-		Stdout:   stdout.String(),
-		Stderr:   stderr.String(),
-		ExitCode: 0,
-	}
+	res := Result{Stdout: stdout.String(), Stderr: stderr.String()}
 	if err != nil {
 		var ee *exec.ExitError
-		if errors.As(err, &ee) {
-			res.ExitCode = ee.ExitCode()
-		} else {
+		if !errors.As(err, &ee) {
 			res.ExitCode = -1
 			return res, err
 		}
+		res.ExitCode = ee.ExitCode()
 		runnerLog.WithFields(map[string]any{
 			"exit_code": res.ExitCode,
 			"args":      redactArgs(args),
@@ -94,8 +87,7 @@ func (r Runner) run(ctx context.Context, homeDir string, verbose bool, args ...s
 }
 
 func redactArgs(args []string) string {
-	out := make([]string, len(args))
-	copy(out, args)
+	out := slices.Clone(args)
 	for i := 0; i < len(out)-1; i++ {
 		switch out[i] {
 		case "--password", "-p", "--auth-code":
@@ -125,7 +117,7 @@ func (r Runner) AuthRevoke(ctx context.Context, homeDir string) (Result, error) 
 func (r Runner) Purchase(ctx context.Context, homeDir, bundleID string) (Result, error) {
 	bundleID = strings.TrimSpace(bundleID)
 	if bundleID == "" {
-		return Result{}, fmt.Errorf("bundle id required for purchase")
+		return Result{}, errors.New("bundle id required for purchase")
 	}
 	return r.Run(ctx, homeDir, "purchase", "--bundle-identifier", bundleID)
 }
@@ -136,7 +128,7 @@ func (r Runner) Download(ctx context.Context, homeDir, bundleID string, appID in
 		args = append(args, "--bundle-identifier", bundleID)
 	}
 	if appID > 0 {
-		args = append(args, "--app-id", fmt.Sprintf("%d", appID))
+		args = append(args, "--app-id", strconv.FormatInt(appID, 10))
 	}
 	if externalVersionID != "" {
 		args = append(args, "--external-version-id", externalVersionID)
@@ -153,7 +145,7 @@ func (r Runner) ListVersions(ctx context.Context, homeDir, bundleID string, appI
 		args = append(args, "--bundle-identifier", bundleID)
 	}
 	if appID > 0 {
-		args = append(args, "--app-id", fmt.Sprintf("%d", appID))
+		args = append(args, "--app-id", strconv.FormatInt(appID, 10))
 	}
 	return r.Run(ctx, homeDir, args...)
 }
@@ -164,29 +156,21 @@ func (r Runner) GetVersionMetadata(ctx context.Context, homeDir, bundleID string
 		args = append(args, "--bundle-identifier", bundleID)
 	}
 	if appID > 0 {
-		args = append(args, "--app-id", fmt.Sprintf("%d", appID))
+		args = append(args, "--app-id", strconv.FormatInt(appID, 10))
 	}
 	return r.Run(ctx, homeDir, args...)
 }
 
-func WithTimeout(parent context.Context, d time.Duration) (context.Context, context.CancelFunc) {
-	if parent == nil {
-		parent = context.Background()
-	}
-	return context.WithTimeout(parent, d)
-}
-
+// CombinedOutput joins the non-empty trimmed stdout and stderr.
 func CombinedOutput(res Result) string {
-	parts := []string{strings.TrimSpace(res.Stdout), strings.TrimSpace(res.Stderr)}
-	out := make([]string, 0, 2)
-	for _, p := range parts {
-		if p != "" {
-			out = append(out, p)
-		}
+	stdout, stderr := strings.TrimSpace(res.Stdout), strings.TrimSpace(res.Stderr)
+	if stdout == "" || stderr == "" {
+		return stdout + stderr
 	}
-	return strings.Join(out, "\n")
+	return stdout + "\n" + stderr
 }
 
+// ResultMessage picks the most informative failure text from a run.
 func ResultMessage(res Result, err error) string {
 	if msg := FailureMessage(res.Stdout); msg != "" {
 		return msg

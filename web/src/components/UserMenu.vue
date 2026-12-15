@@ -1,5 +1,5 @@
 <template>
-  <div class="user-menu" ref="root">
+  <div ref="root" class="user-menu">
     <button type="button" class="admin-link menu-trigger" @click="toggle">
       {{ authState.username || t('auth.username') }}
     </button>
@@ -13,8 +13,7 @@
 
 <script setup>
 import { onMounted, onUnmounted, ref } from 'vue'
-import { authApi } from '../api'
-import { authState, clearAuthState } from '../auth'
+import { authState, logout as signOut } from '../auth'
 import { useI18n } from '../i18n'
 
 const { t } = useI18n()
@@ -22,7 +21,7 @@ const open = ref(false)
 const logoutBusy = ref(false)
 const root = ref(null)
 
-async function toggle() {
+function toggle() {
   open.value = !open.value
 }
 
@@ -33,15 +32,9 @@ function onDocClick(e) {
 
 async function logout() {
   logoutBusy.value = true
-  try {
-    await authApi.logout()
-  } catch {
-    /* ignore */
-  } finally {
-    clearAuthState()
-    logoutBusy.value = false
-    open.value = false
-  }
+  await signOut()
+  logoutBusy.value = false
+  open.value = false
 }
 
 onMounted(() => document.addEventListener('click', onDocClick))
@@ -49,10 +42,12 @@ onUnmounted(() => document.removeEventListener('click', onDocClick))
 </script>
 
 <style scoped>
-.user-menu { position: relative; }
+.user-menu {
+  position: relative;
+}
 .admin-link {
   font: inherit;
-  font-size: .68rem;
+  font-size: 0.68rem;
   color: var(--text-2);
   padding: 0.28rem 0.55rem;
   border: 1px solid var(--line);
@@ -87,5 +82,8 @@ onUnmounted(() => document.removeEventListener('click', onDocClick))
   text-align: left;
   border-radius: 6px;
 }
-.menu-logout:hover:not(:disabled) { background: var(--surface-2); color: var(--text); }
+.menu-logout:hover:not(:disabled) {
+  background: var(--surface-2);
+  color: var(--text);
+}
 </style>

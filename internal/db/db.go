@@ -1,16 +1,36 @@
 package db
 
 import (
+	"log"
+	"os"
+	"time"
+
 	"github.com/glebarez/sqlite"
 	"gorm.io/gorm"
+	gormlogger "gorm.io/gorm/logger"
 )
+
+// sqlLogger reports slow queries and errors without bind values, which
+// include password hashes and session tokens.
+var sqlLogger = gormlogger.New(log.New(os.Stdout, "", log.LstdFlags), gormlogger.Config{
+	SlowThreshold:             200 * time.Millisecond,
+	LogLevel:                  gormlogger.Warn,
+	IgnoreRecordNotFoundError: true,
+	ParameterizedQueries:      true,
+})
 
 type DB struct {
 	gorm *gorm.DB
 }
 
 func Open(path string) (*DB, error) {
-	g, err := gorm.Open(sqlite.Open(path), &gorm.Config{})
+	g, err := gorm.Open(sqlite.Open(path), &gorm.Config{
+		// GORM fills CreatedAt/UpdatedAt; keep them in UTC.
+		NowFunc: func() time.Time { return time.Now().UTC() },
+		// Surface unique-constraint failures as gorm.ErrDuplicatedKey.
+		TranslateError: true,
+		Logger:         sqlLogger,
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -19,11 +39,11 @@ func Open(path string) (*DB, error) {
 		return nil, err
 	}
 	sqlDB.SetMaxOpenConns(1)
-	d := &DB{gorm: g}
-	if err := d.migrate(); err != nil {
+	if err := g.AutoMigrate(&AccountRow{}, &Task{}, &User{}, &Voucher{}); err != nil {
+		_ = sqlDB.Close()
 		return nil, err
 	}
-	return d, nil
+	return &DB{gorm: g}, nil
 }
 
 func (d *DB) Close() error {
@@ -34,23 +54,9 @@ func (d *DB) Close() error {
 	return sqlDB.Close()
 }
 
-func (d *DB) migrate() error {
-	return d.gorm.AutoMigrate(
-		&AccountRow{},
-		&Device{},
-		&Task{},
-		&User{},
-		&Voucher{},
-	)
-}
+func (d *DB) CreateAccount(a *AccountRow) error { return d.gorm.Create(a).Error }
 
-func (d *DB) CreateAccount(a AccountRow) error {
-	return d.gorm.Create(&a).Error
-}
-
-func (d *DB) UpdateAccount(a AccountRow) error {
-	return d.gorm.Save(&a).Error
-}
+func (d *DB) UpdateAccount(a *AccountRow) error { return d.gorm.Save(a).Error }
 
 func (d *DB) GetAccount(id string) (AccountRow, error) {
 	var a AccountRow
@@ -68,37 +74,9 @@ func (d *DB) DeleteAccount(id string) error {
 	return d.gorm.Delete(&AccountRow{}, "id = ?", id).Error
 }
 
-func (d *DB) CreateDevice(dev Device) error {
-	return d.gorm.Create(&dev).Error
-}
+func (d *DB) CreateUser(u *User) error { return d.gorm.Create(u).Error }
 
-func (d *DB) UpdateDevice(dev Device) error {
-	return d.gorm.Save(&dev).Error
-}
-
-func (d *DB) GetDevice(id string) (Device, error) {
-	var dev Device
-	err := d.gorm.First(&dev, "id = ?", id).Error
-	return dev, err
-}
-
-func (d *DB) ListDevices() ([]Device, error) {
-	var out []Device
-	err := d.gorm.Order("created_at DESC").Find(&out).Error
-	return out, err
-}
-
-func (d *DB) DeleteDevice(id string) error {
-	return d.gorm.Delete(&Device{}, "id = ?", id).Error
-}
-
-func (d *DB) CreateUser(u *User) error {
-	return d.gorm.Create(u).Error
-}
-
-func (d *DB) UpdateUser(u User) error {
-	return d.gorm.Save(&u).Error
-}
+func (d *DB) UpdateUser(u *User) error { return d.gorm.Save(u).Error }
 
 func (d *DB) GetUser(id string) (User, error) {
 	var u User
@@ -122,7 +100,7 @@ func (d *DB) GetUserBySessionToken(token string) (User, error) {
 }
 
 func (d *DB) ListUsers() ([]User, error) {
-	var out []User
+	out := []User{}
 	err := d.gorm.Order("created_at ASC").Find(&out).Error
 	return out, err
 }

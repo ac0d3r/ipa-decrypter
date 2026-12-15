@@ -20,7 +20,7 @@
         <input v-model="code" autocomplete="off" required />
       </label>
       <button class="primary" type="submit" :disabled="busy">
-        {{ busy ? t('common.loading') : (registering ? t('auth.registerTitle') : t('common.login')) }}
+        {{ busy ? t('common.loading') : registering ? t('auth.registerTitle') : t('common.login') }}
       </button>
       <button type="button" class="linkish" :disabled="busy" @click="toggleMode">
         {{ registering ? t('auth.goLogin') : t('auth.goRegister') }}
@@ -36,7 +36,7 @@ import { useRouter, useRoute } from 'vue-router'
 import LangSwitch from '../components/LangSwitch.vue'
 import { useI18n } from '../i18n'
 import { authApi } from '../api'
-import { markAuthed } from '../auth'
+import { setUser } from '../auth'
 
 const { t } = useI18n()
 const router = useRouter()
@@ -61,7 +61,7 @@ function toggleMode() {
 }
 
 async function afterAuth(me) {
-  markAuthed({ admin: !!me.is_admin, name: me.username || '' })
+  setUser(me)
   const redirect = safeRedirect(route.query.redirect)
   if (me.is_admin) {
     await router.replace(redirect.startsWith('/admin') ? redirect : '/admin')
@@ -140,7 +140,9 @@ button.primary {
   cursor: pointer;
   text-align: left;
 }
-.linkish:hover { color: var(--text); }
+.linkish:hover {
+  color: var(--text);
+}
 .error {
   margin: 0;
   color: var(--red);

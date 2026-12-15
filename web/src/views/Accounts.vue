@@ -39,9 +39,15 @@
               <span
                 class="badge"
                 :class="a.has_credential ? 'ok' : 'cred-missing'"
-                :title="a.has_credential ? t('accounts.credentialHintSet') : t('accounts.credentialHintMissing')"
+                :title="
+                  a.has_credential
+                    ? t('accounts.credentialHintSet')
+                    : t('accounts.credentialHintMissing')
+                "
               >
-                {{ a.has_credential ? t('accounts.credentialSet') : t('accounts.credentialMissing') }}
+                {{
+                  a.has_credential ? t('accounts.credentialSet') : t('accounts.credentialMissing')
+                }}
               </span>
               <div class="table-actions">
                 <IconButton
@@ -61,15 +67,39 @@
             </div>
           </td>
           <td class="col-log">
-            <span v-if="a.last_error" class="log-error" :title="a.last_error">{{ a.last_error }}</span>
+            <span v-if="a.last_error" class="log-error" :title="a.last_error">{{
+              a.last_error
+            }}</span>
             <span v-else class="muted">—</span>
           </td>
           <td class="col-actions">
             <div class="table-actions">
-              <IconButton icon="login" :title="t('common.login')" :disabled="busy" @click="startLogin(a)" />
-              <IconButton icon="check" :title="t('accounts.verify')" :disabled="busy" @click="refresh(a)" />
-              <IconButton icon="logout" variant="danger" :title="t('common.revoke')" :disabled="busy" @click="revoke(a)" />
-              <IconButton icon="trash" variant="danger" :title="t('common.delete')" :disabled="busy" @click="remove(a)" />
+              <IconButton
+                icon="login"
+                :title="t('common.login')"
+                :disabled="busy"
+                @click="startLogin(a)"
+              />
+              <IconButton
+                icon="check"
+                :title="t('accounts.verify')"
+                :disabled="busy"
+                @click="refresh(a)"
+              />
+              <IconButton
+                icon="logout"
+                variant="danger"
+                :title="t('common.revoke')"
+                :disabled="busy"
+                @click="revoke(a)"
+              />
+              <IconButton
+                icon="trash"
+                variant="danger"
+                :title="t('common.delete')"
+                :disabled="busy"
+                @click="remove(a)"
+              />
             </div>
           </td>
         </tr>
@@ -87,14 +117,14 @@
         <input v-model="form.label" :placeholder="t('accounts.label')" />
         <input v-model="form.region" :placeholder="t('accounts.region')" />
         <label class="checkbox-row">
-          <input type="checkbox" v-model="form.login_now" />
+          <input v-model="form.login_now" type="checkbox" />
           <span>{{ t('accounts.loginNow') }}</span>
         </label>
       </div>
       <p class="muted">{{ t('accounts.hint') }}</p>
       <div class="modal-actions">
-        <button @click="closeAdd" :disabled="busy">{{ t('common.cancel') }}</button>
-        <button class="primary" @click="create" :disabled="busy">{{ t('common.add') }}</button>
+        <button :disabled="busy" @click="closeAdd">{{ t('common.cancel') }}</button>
+        <button class="primary" :disabled="busy" @click="create">{{ t('common.add') }}</button>
       </div>
       <p v-if="addError" class="error">{{ addError }}</p>
     </div>
@@ -112,20 +142,27 @@
         @keyup.enter="submitTwoFA"
       />
       <div class="modal-actions">
-        <button @click="closeTwoFA" :disabled="busy">{{ t('common.cancel') }}</button>
-        <button class="primary" @click="submitTwoFA" :disabled="busy || !twoFA.code.trim()">
+        <button :disabled="busy" @click="closeTwoFA">{{ t('common.cancel') }}</button>
+        <button class="primary" :disabled="busy || !twoFA.code.trim()" @click="submitTwoFA">
           {{ t('accounts.confirmLogin') }}
         </button>
       </div>
       <p v-if="twoFA.error" class="error">{{ twoFA.error }}</p>
     </div>
   </div>
-  <input ref="credInput" type="file" accept=".bin,.dat,application/octet-stream" hidden @change="uploadCred" />
+  <input
+    ref="credInput"
+    type="file"
+    accept=".bin,.dat,application/octet-stream"
+    hidden
+    @change="uploadCred"
+  />
 </template>
 
 <script setup>
 import { onMounted, reactive, ref } from 'vue'
-import { ApiError, adminApi, statusClass } from '../api'
+import { ApiError, adminApi } from '../api'
+import { statusClass } from '../utils/format'
 import IconButton from '../components/IconButton.vue'
 import PanelHeader from '../components/PanelHeader.vue'
 import CountryFlag from '../components/CountryFlag.vue'
@@ -160,35 +197,33 @@ function pickCredential(a) {
   credInput.value.click()
 }
 
-async function uploadCred(event) {
-  const file = event.target.files?.[0]
-  const accountId = credAccountId.value
-  if (!file || !accountId) return
+// act runs one row action, shows its error and reloads the list.
+async function act(fn) {
   busy.value = true
   error.value = ''
   try {
-    await adminApi.uploadCredential(accountId, file)
-    await load()
+    await fn()
   } catch (e) {
     error.value = e.message
-  } finally {
-    busy.value = false
   }
+  await load({ keepError: true })
+  busy.value = false
 }
 
-async function clearCred(a) {
+function uploadCred(event) {
+  const file = event.target.files?.[0]
+  const accountId = credAccountId.value
+  if (!file || !accountId) return
+  return act(() => adminApi.uploadCredential(accountId, file))
+}
+
+function clearCred(a) {
   if (!confirm(t('accounts.credentialClearConfirm', { email: a.email }))) return
-  busy.value = true
-  try {
-    await adminApi.clearCredential(a.id)
-    await load()
-  } finally {
-    busy.value = false
-  }
+  return act(() => adminApi.clearCredential(a.id))
 }
 
 function accountStatus(status) {
-  return t(`accounts.status.${status}`) || status
+  return t(`accounts.status.${status}`)
 }
 
 function displayLabel(a) {
@@ -206,9 +241,9 @@ function closeAdd() {
   addError.value = ''
 }
 
-async function load() {
+async function load({ keepError = false } = {}) {
   busy.value = true
-  error.value = ''
+  if (!keepError) error.value = ''
   try {
     items.value = await adminApi.listAccounts()
   } catch (e) {
@@ -251,6 +286,9 @@ async function handleLoginFlow(accountId, authCode = '') {
   }
 }
 
+// Once the server accepts the form the account exists, even if its first
+// login failed: the dialog closes and the row shows the login state, so a
+// retry logs in again instead of creating a duplicate.
 async function create() {
   busy.value = true
   addError.value = ''
@@ -258,22 +296,12 @@ async function create() {
     const created = await adminApi.createAccount({ ...form })
     form.password = ''
     closeAdd()
-    if (form.login_now) {
-      await load()
-      if (created?.status === 'needs_2fa') openTwoFA(created)
-    } else {
-      await load()
-    }
+    await load()
+    if (created?.status === 'needs_2fa') openTwoFA(created)
+    else if (created?.status === 'error')
+      error.value = created.last_error || t('accounts.loginFailed')
   } catch (e) {
-    if (e instanceof ApiError && e.needs2FA && e.account) {
-      form.password = ''
-      closeAdd()
-      openTwoFA(e.account)
-      await load()
-    } else {
-      addError.value = e.message
-      await load()
-    }
+    addError.value = e.message
   } finally {
     busy.value = false
   }
@@ -286,7 +314,7 @@ async function startLogin(a) {
     await handleLoginFlow(a.id, '')
   } catch (e) {
     error.value = e.message
-    await load()
+    await load({ keepError: true })
   } finally {
     busy.value = false
   }
@@ -300,41 +328,23 @@ async function submitTwoFA() {
     await handleLoginFlow(twoFA.accountId, twoFA.code.trim())
   } catch (e) {
     twoFA.error = e.message
-    await load()
+    await load({ keepError: true })
   } finally {
     busy.value = false
   }
 }
 
-async function refresh(a) {
-  busy.value = true
-  try {
-    await adminApi.refreshAccount(a.id)
-    await load()
-  } finally {
-    busy.value = false
-  }
+function refresh(a) {
+  return act(() => adminApi.refreshAccount(a.id))
 }
 
-async function revoke(a) {
-  busy.value = true
-  try {
-    await adminApi.revokeAccount(a.id)
-    await load()
-  } finally {
-    busy.value = false
-  }
+function revoke(a) {
+  return act(() => adminApi.revokeAccount(a.id))
 }
 
-async function remove(a) {
+function remove(a) {
   if (!confirm(t('accounts.deleteConfirm', { email: a.email }))) return
-  busy.value = true
-  try {
-    await adminApi.deleteAccount(a.id)
-    await load()
-  } finally {
-    busy.value = false
-  }
+  return act(() => adminApi.deleteAccount(a.id))
 }
 
 onMounted(load)
@@ -441,7 +451,7 @@ onMounted(load)
   color: var(--text-2);
   user-select: none;
 }
-.checkbox-row input[type="checkbox"] {
+.checkbox-row input[type='checkbox'] {
   width: auto;
   margin: 0;
   padding: 0;

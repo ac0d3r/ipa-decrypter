@@ -53,11 +53,16 @@
       <h2>{{ t('users.addTitle') }}</h2>
       <div class="grid two">
         <input v-model="form.username" :placeholder="t('users.username')" autocomplete="off" />
-        <input v-model="form.password" type="password" :placeholder="t('users.password')" autocomplete="new-password" />
+        <input
+          v-model="form.password"
+          type="password"
+          :placeholder="t('users.password')"
+          autocomplete="new-password"
+        />
       </div>
       <div class="modal-actions">
-        <button @click="closeAdd" :disabled="busy">{{ t('common.cancel') }}</button>
-        <button class="primary" @click="create" :disabled="busy">{{ t('common.add') }}</button>
+        <button :disabled="busy" @click="closeAdd">{{ t('common.cancel') }}</button>
+        <button class="primary" :disabled="busy" @click="create">{{ t('common.add') }}</button>
       </div>
       <p v-if="formError" class="error">{{ formError }}</p>
     </div>
@@ -70,12 +75,19 @@
       <div class="fields">
         <label>
           <span>{{ t('users.password') }}</span>
-          <input v-model="editForm.password" type="password" :placeholder="t('users.newPassword')" autocomplete="new-password" />
+          <input
+            v-model="editForm.password"
+            type="password"
+            :placeholder="t('users.newPassword')"
+            autocomplete="new-password"
+          />
         </label>
       </div>
       <div class="modal-actions">
-        <button @click="closeEdit" :disabled="busy">{{ t('common.cancel') }}</button>
-        <button class="primary" @click="saveEdit" :disabled="busy">{{ t('common.confirm') }}</button>
+        <button :disabled="busy" @click="closeEdit">{{ t('common.cancel') }}</button>
+        <button class="primary" :disabled="busy" @click="saveEdit">
+          {{ t('common.confirm') }}
+        </button>
       </div>
       <p v-if="formError" class="error">{{ formError }}</p>
     </div>
@@ -85,7 +97,8 @@
 <script setup>
 import { onMounted, reactive, ref } from 'vue'
 import { adminApi } from '../../api'
-import { currentUsername } from '../../auth'
+import { authState } from '../../auth'
+import { fmtTime } from '../../utils/format'
 import IconButton from '../../components/IconButton.vue'
 import PanelHeader from '../../components/PanelHeader.vue'
 import { useI18n } from '../../i18n'
@@ -101,15 +114,11 @@ const form = reactive({ username: '', password: '' })
 const editForm = reactive({ id: '', username: '', password: '' })
 
 function canDelete(u) {
-  return !u.is_admin && u.username !== currentUsername()
+  return !u.is_admin && u.username !== authState.username
 }
 
 function fmt(s) {
-  try {
-    return new Date(s).toLocaleString(locale.value === 'zh' ? 'zh-CN' : 'en-US')
-  } catch {
-    return s
-  }
+  return fmtTime(s, locale.value)
 }
 
 async function load() {
@@ -168,11 +177,13 @@ async function saveEdit() {
   busy.value = true
   formError.value = ''
   try {
+    // Blank keeps the current password. Otherwise it is sent as typed: the
+    // server keeps surrounding spaces, as it does at login.
     if (!editForm.password.trim()) {
       closeEdit()
       return
     }
-    await adminApi.updateUser(editForm.id, { password: editForm.password.trim() })
+    await adminApi.updateUser(editForm.id, { password: editForm.password })
     closeEdit()
     await load()
   } catch (e) {
@@ -201,13 +212,23 @@ onMounted(load)
 </script>
 
 <style scoped>
-.row-actions { display: flex; gap: 0.35rem; flex-wrap: wrap; }
+.row-actions {
+  display: flex;
+  gap: 0.35rem;
+  flex-wrap: wrap;
+}
 .action-btn {
   font-size: 0.75rem;
   padding: 0.28rem 0.5rem;
 }
-.action-btn.danger { color: var(--red); border-color: #4a2020; }
-.action-btn:disabled { opacity: 0.45; cursor: not-allowed; }
+.action-btn.danger {
+  color: var(--red);
+  border-color: #4a2020;
+}
+.action-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
 .grid.two {
   display: grid;
   grid-template-columns: 1fr 1fr;
@@ -226,18 +247,5 @@ onMounted(load)
   gap: 0.35rem;
   font-size: 0.82rem;
   color: var(--text-2);
-}
-.modal { width: min(420px, 100%); margin: 0; }
-.modal h2 { margin: 0 0 0.35rem; font-size: 1rem; }
-.modal-actions { display: flex; justify-content: flex-end; gap: 0.5rem; }
-.modal-backdrop {
-  position: fixed;
-  inset: 0;
-  background: rgba(0, 0, 0, 0.55);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 1rem;
-  z-index: 40;
 }
 </style>

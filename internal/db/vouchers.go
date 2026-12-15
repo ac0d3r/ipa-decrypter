@@ -19,52 +19,32 @@ func (d *DB) CreateVouchers(items []Voucher) error {
 	return d.gorm.Create(&items).Error
 }
 
-type VoucherListFilter struct {
-	Unused  bool
-	Used    bool
-	UserIDs []string
-	Offset  int
-	Limit   int
-}
+// VoucherFilter selects vouchers by redemption state.
+type VoucherFilter int
 
-func (d *DB) ListVouchersPage(f VoucherListFilter) ([]Voucher, int64, error) {
+const (
+	AllVouchers VoucherFilter = iota
+	UnusedVouchers
+	UsedVouchers
+)
+
+// ListVouchersPage returns one page of vouchers, newest first, and the
+// total number matching filter.
+func (d *DB) ListVouchersPage(filter VoucherFilter, offset, limit int) ([]Voucher, int64, error) {
 	q := d.gorm.Model(&Voucher{})
-	if f.Unused {
+	switch filter {
+	case UnusedVouchers:
 		q = q.Where("redeemed_at IS NULL")
-	} else if f.Used {
+	case UsedVouchers:
 		q = q.Where("redeemed_at IS NOT NULL")
-	}
-	if len(f.UserIDs) > 0 {
-		q = q.Where("user_id IN ?", f.UserIDs)
 	}
 	var total int64
 	if err := q.Session(&gorm.Session{}).Count(&total).Error; err != nil {
 		return nil, 0, err
 	}
-	if f.Offset < 0 {
-		f.Offset = 0
-	}
-	if f.Limit < 1 {
-		f.Limit = 20
-	}
 	var out []Voucher
-	err := q.Order("created_at DESC").Offset(f.Offset).Limit(f.Limit).Find(&out).Error
-	if out == nil {
-		out = []Voucher{}
-	}
+	err := q.Order("created_at DESC").Offset(offset).Limit(limit).Find(&out).Error
 	return out, total, err
-}
-
-func (d *DB) ListVoucherRedeemers() ([]User, error) {
-	sub := d.gorm.Model(&Voucher{}).
-		Select("user_id").
-		Where("redeemed_at IS NOT NULL AND user_id != ''")
-	var users []User
-	err := d.gorm.Where("id IN (?)", sub).Order("username ASC").Find(&users).Error
-	if users == nil {
-		users = []User{}
-	}
-	return users, err
 }
 
 func (d *DB) DeleteUnusedVoucher(id string) error {
@@ -85,50 +65,34 @@ func (d *DB) DeleteUnusedVoucher(id string) error {
 	return ErrVoucherUsed
 }
 
+// RedeemVoucherForNewUser creates u and marks the voucher code as redeemed
+// by it, in one transaction.
 func (d *DB) RedeemVoucherForNewUser(code string, u *User) error {
 	return d.gorm.Transaction(func(tx *gorm.DB) error {
-		v, err := takeUnusedVoucher(tx, code)
-		if err != nil {
+		var v Voucher
+		if err := tx.First(&v, "code = ?", code).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return ErrVoucherInvalid
+			}
 			return err
+		}
+		if v.Used() {
+			return ErrVoucherUsed
 		}
 		u.IsAdmin = false
 		if err := tx.Create(u).Error; err != nil {
 			return err
 		}
-		return markVoucherRedeemed(tx, v, u.ID)
-	})
-}
-
-func takeUnusedVoucher(tx *gorm.DB, code string) (*Voucher, error) {
-	var v Voucher
-	err := tx.Where("code = ?", code).First(&v).Error
-	if err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return nil, ErrVoucherInvalid
+		// The redeemed_at guard catches a concurrent redemption of the code.
+		res := tx.Model(&Voucher{}).
+			Where("id = ? AND redeemed_at IS NULL", v.ID).
+			Updates(map[string]any{"user_id": u.ID, "redeemed_at": time.Now().UTC()})
+		if res.Error != nil {
+			return res.Error
 		}
-		return nil, err
-	}
-	if v.Used() {
-		return nil, ErrVoucherUsed
-	}
-	return &v, nil
-}
-
-func markVoucherRedeemed(tx *gorm.DB, v *Voucher, userID string) error {
-	now := time.Now()
-	res := tx.Model(&Voucher{}).
-		Where("id = ? AND redeemed_at IS NULL", v.ID).
-		Updates(map[string]any{
-			"user_id":     userID,
-			"redeemed_at": now,
-		})
-	if res.Error != nil {
-		return res.Error
-	}
-	if res.RowsAffected != 1 {
-		return ErrVoucherUsed
-	}
-	v.UserID = userID
-	v.RedeemedAt = &now
-	return nil
+		if res.RowsAffected != 1 {
+			return ErrVoucherUsed
+		}
+		return nil
+	})
 }

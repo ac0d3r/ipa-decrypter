@@ -3,7 +3,9 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
-    image: ipa-decrypter:latest
+    # `docker compose pull` fetches the published image; `docker compose build`
+    # builds it locally under the same name.
+    image: ghcr.io/ac0d3r/ipa-decrypter:latest
     ports:
       - "${HOST_PORT:-8080}:8080"
     volumes:
@@ -14,6 +16,7 @@ services:
       WEB_DIR: /app/web/dist
       IPATOOL_BIN: /usr/local/bin/ipatool
       KEYCHAIN_PASSPHRASE: ${KEYCHAIN_PASSPHRASE:-ipatool-ipa-decrypter}
+      MAX_CONCURRENT_TASKS: ${MAX_CONCURRENT_TASKS:-1}
       ADMIN_USERNAME: ${ADMIN_USERNAME:-admin}
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:-admin}
     restart: unless-stopped

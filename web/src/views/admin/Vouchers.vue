@@ -15,19 +15,9 @@
           :class="{ active: filter === tab }"
           @click="setFilter(tab)"
         >
-          {{ t(tab === 'user' ? 'vouchers.filterUser' : `vouchers.${tab === 'unused' ? 'unused' : 'used'}`) }}
+          {{ t(`vouchers.${tab}`) }}
         </button>
       </div>
-      <select
-        v-if="filter === 'user'"
-        v-model="userID"
-        class="user-pick"
-        :disabled="!redeemers.length"
-        @change="onUserChange"
-      >
-        <option v-if="!redeemers.length" value="">{{ t('vouchers.pickUser') }}</option>
-        <option v-for="u in redeemers" :key="u.id" :value="u.id">{{ u.username }}</option>
-      </select>
     </div>
 
     <table class="table">
@@ -51,7 +41,7 @@
               {{ v.redeemed ? t('vouchers.used') : t('vouchers.unused') }}
             </span>
           </td>
-          <td class="muted">{{ v.redeemed_username || '—' }}</td>
+          <td class="muted">{{ redeemer(v) }}</td>
           <td class="muted">{{ fmt(v.created_at) }}</td>
           <td>
             <button
@@ -89,8 +79,8 @@
         </label>
       </div>
       <div class="modal-actions">
-        <button @click="closeAdd" :disabled="busy">{{ t('common.cancel') }}</button>
-        <button class="primary" @click="create" :disabled="busy">{{ t('common.add') }}</button>
+        <button :disabled="busy" @click="closeAdd">{{ t('common.cancel') }}</button>
+        <button class="primary" :disabled="busy" @click="create">{{ t('common.add') }}</button>
       </div>
       <p v-if="formError" class="error">{{ formError }}</p>
     </div>
@@ -101,7 +91,9 @@
       <h2>{{ t('vouchers.codesTitle') }}</h2>
       <pre class="codes">{{ createdCodes.join('\n') }}</pre>
       <div class="modal-actions">
-        <button class="primary" @click="copyCodes">{{ copied ? t('vouchers.copied') : t('vouchers.copy') }}</button>
+        <button class="primary" @click="copyCodes">
+          {{ copied ? t('vouchers.copied') : t('vouchers.copy') }}
+        </button>
         <button @click="closeCodes">{{ t('common.confirm') }}</button>
       </div>
     </div>
@@ -114,9 +106,10 @@ import { adminApi } from '../../api'
 import IconButton from '../../components/IconButton.vue'
 import PanelHeader from '../../components/PanelHeader.vue'
 import { useI18n } from '../../i18n'
+import { fmtTime } from '../../utils/format'
 
 const PAGE_SIZE = 20
-const filterTabs = ['unused', 'used', 'user']
+const filterTabs = ['unused', 'used']
 
 const { t, locale } = useI18n()
 const items = ref([])
@@ -129,42 +122,28 @@ const createdCodes = ref([])
 const copied = ref(false)
 const form = reactive({ count: 5 })
 const filter = ref('unused')
-const userID = ref('')
-const redeemers = ref([])
 const page = ref(1)
 const total = ref(0)
 const pages = computed(() => Math.max(1, Math.ceil(total.value / PAGE_SIZE)))
 
+// A redeemed voucher without a username was used by a since-deleted user.
+function redeemer(v) {
+  if (!v.redeemed) return '—'
+  return v.redeemed_username || t('vouchers.deletedUser')
+}
+
 function fmt(s) {
-  try {
-    return new Date(s).toLocaleString(locale.value === 'zh' ? 'zh-CN' : 'en-US')
-  } catch {
-    return s
-  }
+  return fmtTime(s, locale.value)
 }
 
 async function fetchPage() {
   const data = await adminApi.listVouchers({
     status: filter.value,
-    user: filter.value === 'user' ? userID.value : '',
     offset: (page.value - 1) * PAGE_SIZE,
     limit: PAGE_SIZE,
   })
   items.value = data?.items || []
   total.value = data?.total || 0
-  if (filter.value === 'user') {
-    redeemers.value = data?.users || []
-    if (userID.value && !redeemers.value.some((u) => u.id === userID.value)) {
-      userID.value = ''
-    }
-    if (!userID.value && redeemers.value.length) {
-      userID.value = redeemers.value[0].id
-      await fetchPage()
-      return
-    }
-  } else {
-    redeemers.value = []
-  }
   const maxPage = Math.max(1, Math.ceil(total.value / PAGE_SIZE))
   if (page.value > maxPage) {
     page.value = maxPage
@@ -187,12 +166,6 @@ async function load() {
 function setFilter(next) {
   if (filter.value === next) return
   filter.value = next
-  page.value = 1
-  if (next !== 'user') userID.value = ''
-  load()
-}
-
-function onUserChange() {
   page.value = 1
   load()
 }
@@ -239,7 +212,6 @@ async function create() {
     codesOpen.value = true
     copied.value = false
     filter.value = 'unused'
-    userID.value = ''
     page.value = 1
     await load()
   } catch (e) {
@@ -289,11 +261,6 @@ onMounted(load)
   border-color: var(--accent);
   color: #fff;
 }
-.user-pick {
-  width: auto;
-  min-width: 10rem;
-  max-width: 16rem;
-}
 .pager {
   display: flex;
   align-items: center;
@@ -302,12 +269,18 @@ onMounted(load)
   margin-top: 0.75rem;
   font-size: 0.82rem;
 }
-.mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.82rem; }
+.mono {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.82rem;
+}
 .action-btn {
   font-size: 0.75rem;
   padding: 0.28rem 0.5rem;
 }
-.action-btn.danger { color: var(--red); border-color: #4a2020; }
+.action-btn.danger {
+  color: var(--red);
+  border-color: #4a2020;
+}
 .fields {
   display: flex;
   flex-direction: column;
@@ -329,18 +302,5 @@ onMounted(load)
   line-height: 1.6;
   max-height: 240px;
   overflow: auto;
-}
-.modal { width: min(420px, 100%); margin: 0; }
-.modal h2 { margin: 0 0 0.35rem; font-size: 1rem; }
-.modal-actions { display: flex; justify-content: flex-end; gap: 0.5rem; }
-.modal-backdrop {
-  position: fixed;
-  inset: 0;
-  background: rgba(0, 0, 0, 0.55);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 1rem;
-  z-index: 40;
 }
 </style>

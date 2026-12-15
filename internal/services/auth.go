@@ -4,8 +4,8 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
-	"fmt"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -28,7 +28,15 @@ var (
 	ErrUnauthorized       = errors.New("unauthorized")
 	ErrForbidden          = errors.New("forbidden")
 	ErrNotFound           = errors.New("not found")
+	ErrUsernameTaken      = errors.New("username already exists")
 )
+
+// dummyHash is compared against when a username does not exist, so that
+// Login takes the same time for unknown users and wrong passwords.
+var dummyHash = sync.OnceValue(func() []byte {
+	h, _ := bcrypt.GenerateFromPassword([]byte("dummy-password"), bcrypt.DefaultCost)
+	return h
+})
 
 type AuthService struct {
 	cfg config.Config
@@ -39,19 +47,15 @@ func NewAuthService(cfg config.Config, database *db.DB) *AuthService {
 	return &AuthService{cfg: cfg, db: database}
 }
 
-// EnsureBootstrapAdmin creates the admin from env if none exists.
+// EnsureBootstrapAdmin creates the admin from config if no admin exists.
 func (s *AuthService) EnsureBootstrapAdmin() error {
 	n, err := s.db.CountAdmins()
-	if err != nil {
+	if err != nil || n > 0 {
 		return err
 	}
-	if n > 0 {
-		return nil
-	}
-	username := s.cfg.AdminUsername
-	password := s.cfg.AdminPassword
+	username, password := s.cfg.AdminUsername, s.cfg.AdminPassword
 	if username == "" || password == "" {
-		return fmt.Errorf("ADMIN_USERNAME and ADMIN_PASSWORD required to bootstrap admin")
+		return errors.New("ADMIN_USERNAME and ADMIN_PASSWORD required to bootstrap admin")
 	}
 	if _, err := s.createUser(username, password, true); err != nil {
 		return err
@@ -74,11 +78,17 @@ type LoginResult struct {
 func (s *AuthService) Login(username, password string) (LoginResult, error) {
 	u, err := s.db.GetUserByUsername(strings.TrimSpace(username))
 	if err != nil {
+		_ = bcrypt.CompareHashAndPassword(dummyHash(), []byte(password))
 		return LoginResult{}, ErrInvalidCredentials
 	}
 	if bcrypt.CompareHashAndPassword([]byte(u.PasswordHash), []byte(password)) != nil {
 		return LoginResult{}, ErrInvalidCredentials
 	}
+	return s.startSession(&u)
+}
+
+// startSession issues a new session token for u, replacing any previous one.
+func (s *AuthService) startSession(u *db.User) (LoginResult, error) {
 	token, err := randomToken()
 	if err != nil {
 		return LoginResult{}, err
@@ -98,30 +108,26 @@ func (s *AuthService) Login(username, password string) (LoginResult, error) {
 }
 
 func (s *AuthService) Logout(token string) error {
-	if token == "" {
-		return nil
-	}
 	u, err := s.db.GetUserBySessionToken(token)
 	if err != nil {
 		return nil
 	}
+	return s.clearSession(&u)
+}
+
+func (s *AuthService) clearSession(u *db.User) error {
 	u.SessionToken = ""
 	u.SessionExpiresAt = nil
 	return s.db.UpdateUser(u)
 }
 
 func (s *AuthService) Validate(token string) (db.User, error) {
-	if token == "" {
-		return db.User{}, ErrUnauthorized
-	}
 	u, err := s.db.GetUserBySessionToken(token)
 	if err != nil {
 		return db.User{}, ErrUnauthorized
 	}
 	if u.SessionExpiresAt == nil || time.Now().After(*u.SessionExpiresAt) {
-		u.SessionToken = ""
-		u.SessionExpiresAt = nil
-		_ = s.db.UpdateUser(u)
+		_ = s.clearSession(&u)
 		return db.User{}, ErrUnauthorized
 	}
 	return u, nil
@@ -148,14 +154,7 @@ type UserUpdateInput struct {
 }
 
 func (s *AuthService) ListUsers() ([]db.User, error) {
-	items, err := s.db.ListUsers()
-	if err != nil {
-		return nil, err
-	}
-	if items == nil {
-		items = []db.User{}
-	}
-	return items, nil
+	return s.db.ListUsers()
 }
 
 func (s *AuthService) CreateUser(in UserCreateInput) (db.User, error) {
@@ -163,58 +162,56 @@ func (s *AuthService) CreateUser(in UserCreateInput) (db.User, error) {
 }
 
 func (s *AuthService) createUser(username, password string, isAdmin bool) (db.User, error) {
-	u, err := s.newUser(username, password, isAdmin)
+	u, err := newUser(username, password, isAdmin)
 	if err != nil {
 		return db.User{}, err
 	}
 	if err := s.db.CreateUser(&u); err != nil {
-		if isUniqueViolation(err) {
-			return db.User{}, fmt.Errorf("username already exists")
+		if isDuplicate(err) {
+			return db.User{}, ErrUsernameTaken
 		}
 		return db.User{}, err
 	}
 	return u, nil
 }
 
-func (s *AuthService) newUser(username, password string, isAdmin bool) (db.User, error) {
+func newUser(username, password string, isAdmin bool) (db.User, error) {
 	username = strings.TrimSpace(username)
-	if username == "" || password == "" {
-		return db.User{}, fmt.Errorf("username and password required")
+	if username == "" || strings.TrimSpace(password) == "" {
+		return db.User{}, errors.New("username and password required")
 	}
 	if len(username) > maxUsernameLen {
-		return db.User{}, fmt.Errorf("username too long")
+		return db.User{}, errors.New("username too long")
 	}
-	pwHash, err := hashPassword(password)
+	hash, err := hashPassword(password)
 	if err != nil {
 		return db.User{}, err
 	}
 	return db.User{
 		ID:           uuid.NewString(),
 		Username:     username,
-		PasswordHash: pwHash,
+		PasswordHash: hash,
 		IsAdmin:      isAdmin,
 	}, nil
 }
 
+// UpdateUser changes the password and revokes the user's session.
 func (s *AuthService) UpdateUser(id string, in UserUpdateInput) (db.User, error) {
 	u, err := s.getUser(id)
 	if err != nil {
 		return db.User{}, err
 	}
-	if in.Password != nil {
-		pw := strings.TrimSpace(*in.Password)
-		if pw == "" {
-			return db.User{}, fmt.Errorf("password required")
-		}
-		hash, err := hashPassword(pw)
-		if err != nil {
-			return db.User{}, err
-		}
-		u.PasswordHash = hash
-		u.SessionToken = ""
-		u.SessionExpiresAt = nil
+	if in.Password == nil {
+		return u, nil
 	}
-	if err := s.db.UpdateUser(u); err != nil {
+	// Hash the password exactly as given: Login compares it untrimmed.
+	if strings.TrimSpace(*in.Password) == "" {
+		return db.User{}, errors.New("password required")
+	}
+	if u.PasswordHash, err = hashPassword(*in.Password); err != nil {
+		return db.User{}, err
+	}
+	if err := s.clearSession(&u); err != nil {
 		return db.User{}, err
 	}
 	return u, nil
@@ -226,7 +223,7 @@ func (s *AuthService) DeleteUser(id, actorID string) error {
 		return err
 	}
 	if u.ID == actorID {
-		return fmt.Errorf("cannot delete yourself")
+		return errors.New("cannot delete yourself")
 	}
 	if u.IsAdmin {
 		n, err := s.db.CountAdmins()
@@ -234,7 +231,7 @@ func (s *AuthService) DeleteUser(id, actorID string) error {
 			return err
 		}
 		if n <= 1 {
-			return fmt.Errorf("cannot delete the last admin")
+			return errors.New("cannot delete the last admin")
 		}
 	}
 	return s.db.DeleteUser(id)
@@ -242,13 +239,10 @@ func (s *AuthService) DeleteUser(id, actorID string) error {
 
 func (s *AuthService) getUser(id string) (db.User, error) {
 	u, err := s.db.GetUser(id)
-	if err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return db.User{}, ErrNotFound
-		}
-		return db.User{}, err
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return db.User{}, ErrNotFound
 	}
-	return u, nil
+	return u, err
 }
 
 func randomToken() (string, error) {
@@ -261,13 +255,5 @@ func randomToken() (string, error) {
 
 func hashPassword(password string) (string, error) {
 	hash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
-	if err != nil {
-		return "", err
-	}
-	return string(hash), nil
-}
-
-func isUniqueViolation(err error) bool {
-	msg := strings.ToLower(err.Error())
-	return strings.Contains(msg, "unique") || strings.Contains(msg, "constraint failed")
+	return string(hash), err
 }

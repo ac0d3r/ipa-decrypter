@@ -1,10 +1,12 @@
 package api
 
 import (
+	"cmp"
 	"net/http"
 	"os"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/ac0d3r/ipa-decrypter/internal/db"
 	"github.com/ac0d3r/ipa-decrypter/internal/itunes"
@@ -16,14 +18,15 @@ func (s *Server) registerPublicRoutes(r gin.IRouter) {
 	v1 := r.Group("/api/v1")
 	v1.GET("/queue", s.handleQueue)
 	v1.GET("/cache", s.handleCache)
+	v1.GET("/cache/by-bundle", s.handleCacheByBundle)
 	v1.GET("/regions", s.handleRegions)
-	v1.GET("/search", s.rateLimit(searchRateMax), s.handleSearch)
+	v1.GET("/search", s.handleSearch)
 
 	authed := v1.Group("", s.requireAuth())
-	authed.GET("/versions", s.rateLimit(versionRateMax), s.handleVersions)
-	authed.POST("/request", s.rateLimit(coreAPIRateMax), s.handleRequest)
+	authed.GET("/versions", s.handleVersions)
+	authed.POST("/request", s.handleRequest)
 	authed.GET("/tasks/:id", s.handleTask)
-	authed.GET("/tasks/:id/file", s.rateLimit(coreAPIRateMax), s.handleTaskFile)
+	authed.GET("/tasks/:id/file", s.handleTaskFile)
 }
 
 func (s *Server) handleSearch(c *gin.Context) {
@@ -37,10 +40,10 @@ func (s *Server) handleSearch(c *gin.Context) {
 	)
 	switch {
 	case bundleID != "":
-		results, err = itunes.Lookup(bundleID, region)
+		results, err = itunes.Lookup(c.Request.Context(), bundleID, region)
 	case q != "":
 		limit, _ := strconv.Atoi(c.Query("limit"))
-		results, err = itunes.Search(q, region, limit)
+		results, err = itunes.Search(c.Request.Context(), q, region, limit)
 	default:
 		writeErr(c, errStatus(http.StatusBadRequest, "bundle_id or q required"))
 		return
@@ -58,9 +61,6 @@ func (s *Server) handleRegions(c *gin.Context) {
 		writeErr(c, err)
 		return
 	}
-	if regions == nil {
-		regions = []db.RegionInfo{}
-	}
 	c.JSON(http.StatusOK, gin.H{"regions": regions})
 }
 
@@ -70,7 +70,7 @@ func (s *Server) handleVersions(c *gin.Context) {
 	appID, _ := strconv.ParseInt(c.Query("app_id"), 10, 64)
 	offset, _ := strconv.Atoi(c.Query("offset"))
 	limit, _ := strconv.Atoi(c.Query("limit"))
-	page, err := s.Versions.ListPage(bundleID, region, appID, offset, limit)
+	page, err := s.Versions.ListPage(c.Request.Context(), bundleID, region, appID, offset, limit)
 	if err != nil {
 		writeErr(c, err)
 		return
@@ -89,11 +89,7 @@ func (s *Server) handleRequest(c *gin.Context) {
 		writeErr(c, err)
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{
-		"task_id": t.ID,
-		"status":  t.Status,
-		"task":    t,
-	})
+	c.JSON(http.StatusOK, taskDetail(&t))
 }
 
 func (s *Server) handleQueue(c *gin.Context) {
@@ -102,38 +98,38 @@ func (s *Server) handleQueue(c *gin.Context) {
 		writeErr(c, err)
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"queue": q, "workers": 1})
+	c.JSON(http.StatusOK, gin.H{"queue": taskSummaries(q)})
 }
 
+// handleCache lists the most recently completed tasks.
 func (s *Server) handleCache(c *gin.Context) {
-	bundleIDs := strings.TrimSpace(c.Query("bundle_ids"))
-	if bundleIDs != "" {
-		region := strings.ToLower(strings.TrimSpace(c.Query("region")))
-		ids := strings.Split(bundleIDs, ",")
-		var trimmed []string
-		for _, id := range ids {
-			id = strings.TrimSpace(id)
-			if id != "" {
-				trimmed = append(trimmed, id)
-			}
-		}
-		byBundle, err := s.Tasks.CachedByBundles(region, trimmed)
-		if err != nil {
-			writeErr(c, err)
-			return
-		}
-		if byBundle == nil {
-			byBundle = map[string][]db.Task{}
-		}
-		c.JSON(http.StatusOK, gin.H{"by_bundle": byBundle})
-		return
-	}
 	items, err := s.Tasks.Cache(20)
 	if err != nil {
 		writeErr(c, err)
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"cache": items})
+	c.JSON(http.StatusOK, gin.H{"cache": taskSummaries(items)})
+}
+
+// handleCacheByBundle groups completed tasks for the comma-separated
+// bundle_ids by bundle ID.
+func (s *Server) handleCacheByBundle(c *gin.Context) {
+	var ids []string
+	for id := range strings.SplitSeq(c.Query("bundle_ids"), ",") {
+		if id = strings.TrimSpace(id); id != "" {
+			ids = append(ids, id)
+		}
+	}
+	byBundle, err := s.Tasks.CachedByBundles(strings.TrimSpace(c.Query("region")), ids)
+	if err != nil {
+		writeErr(c, err)
+		return
+	}
+	out := make(map[string][]taskJSON, len(byBundle))
+	for id, tasks := range byBundle {
+		out[id] = taskSummaries(tasks)
+	}
+	c.JSON(http.StatusOK, gin.H{"by_bundle": out})
 }
 
 func (s *Server) handleTask(c *gin.Context) {
@@ -142,13 +138,7 @@ func (s *Server) handleTask(c *gin.Context) {
 		writeErr(c, err)
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{
-		"id":        t.ID,
-		"bundle_id": t.BundleID,
-		"status":    t.Status,
-		"error":     t.Error,
-		"logs":      t.Logs,
-	})
+	c.JSON(http.StatusOK, taskDetail(&t))
 }
 
 func (s *Server) handleTaskFile(c *gin.Context) {
@@ -157,7 +147,7 @@ func (s *Server) handleTaskFile(c *gin.Context) {
 		writeErr(c, err)
 		return
 	}
-	if t.Status != "completed" || t.OutputPath == "" {
+	if t.Status != db.TaskCompleted || t.OutputPath == "" {
 		writeErr(c, errStatus(http.StatusConflict, "task not ready"))
 		return
 	}
@@ -165,6 +155,63 @@ func (s *Server) handleTaskFile(c *gin.Context) {
 		writeErr(c, errStatus(http.StatusNotFound, "file not found"))
 		return
 	}
+	c.FileAttachment(t.OutputPath, downloadName(&t))
+}
 
-	c.FileAttachment(t.OutputPath, t.BundleID+".ipa")
+// downloadName is "<bundle id>_<version>.ipa", so versions of one app do
+// not overwrite each other.
+func downloadName(t *db.Task) string {
+	if v := cmp.Or(t.DisplayVersion, t.ExternalVersionID); v != "" {
+		return t.BundleID + "_" + v + ".ipa"
+	}
+	return t.BundleID + ".ipa"
+}
+
+// taskJSON is the API shape of a task. It leaves out server paths and the
+// account ID; Logs is only filled for single-task responses.
+type taskJSON struct {
+	ID                string    `json:"id"`
+	BundleID          string    `json:"bundle_id"`
+	AppName           string    `json:"app_name"`
+	Region            string    `json:"region"`
+	ExternalVersionID string    `json:"external_version_id,omitempty"`
+	DisplayVersion    string    `json:"display_version,omitempty"`
+	IconURL           string    `json:"icon_url,omitempty"`
+	SizeBytes         int64     `json:"size_bytes,omitempty"`
+	Status            string    `json:"status"`
+	Error             string    `json:"error,omitempty"`
+	Logs              []string  `json:"logs,omitempty"`
+	CreatedAt         time.Time `json:"created_at"`
+	UpdatedAt         time.Time `json:"updated_at"`
+}
+
+func taskSummary(t *db.Task) taskJSON {
+	return taskJSON{
+		ID:                t.ID,
+		BundleID:          t.BundleID,
+		AppName:           t.AppName,
+		Region:            t.Region,
+		ExternalVersionID: t.ExternalVersionID,
+		DisplayVersion:    t.DisplayVersion,
+		IconURL:           t.IconURL,
+		SizeBytes:         t.SizeBytes,
+		Status:            t.Status,
+		Error:             t.Error,
+		CreatedAt:         t.CreatedAt,
+		UpdatedAt:         t.UpdatedAt,
+	}
+}
+
+func taskDetail(t *db.Task) taskJSON {
+	v := taskSummary(t)
+	v.Logs = t.Logs
+	return v
+}
+
+func taskSummaries(tasks []db.Task) []taskJSON {
+	out := make([]taskJSON, 0, len(tasks))
+	for i := range tasks {
+		out = append(out, taskSummary(&tasks[i]))
+	}
+	return out
 }

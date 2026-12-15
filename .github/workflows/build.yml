@@ -96,7 +96,7 @@ jobs:
           mkdir -p /tmp/digests
           echo "${{ steps.build.outputs.digest }}" > "/tmp/digests/${{ matrix.arch }}"
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: needs.resolve.outputs.push == 'true'
         with:
           name: digests-${{ matrix.arch }}
@@ -111,7 +111,7 @@ jobs:
     env:
       IMAGE: ghcr.io/${{ github.repository_owner }}/ipa-decrypter
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           path: /tmp/digests
           pattern: digests-*

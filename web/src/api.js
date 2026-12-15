@@ -1,5 +1,3 @@
-const BASE = ''
-
 export class ApiError extends Error {
   constructor(message, { status = 0, needs2FA = false, account = null, data = null } = {}) {
     super(message)
@@ -23,15 +21,19 @@ async function request(path, options = {}) {
   if (fetchOpts.body instanceof FormData) {
     delete headers['Content-Type'] // let the browser set the multipart boundary
   }
-  const res = await fetch(BASE + path, {
+  const res = await fetch(path, {
     credentials: 'same-origin',
     headers,
     ...fetchOpts,
   })
   if (res.status === 204) return null
   const text = await res.text()
-  let data = null
-  try { data = text ? JSON.parse(text) : null } catch { data = { error: text } }
+  let data
+  try {
+    data = text ? JSON.parse(text) : null
+  } catch {
+    data = { error: text }
+  }
   if (!res.ok) {
     if (res.status === 401 && !skipAuthRedirect && onUnauthorized) {
       onUnauthorized()
@@ -73,32 +75,39 @@ export const publicApi = {
       region,
       bundle_ids: bundleIds.join(','),
     })
-    return request(`/api/v1/cache?${q}`)
+    return request(`/api/v1/cache/by-bundle?${q}`)
   },
   taskFileURL: (id) => `/api/v1/tasks/${id}/file`,
 }
 
 // --- Auth ---
 export const authApi = {
-  login: (username, password) => request('/api/v1/auth/login', {
-    method: 'POST',
-    body: JSON.stringify({ username, password }),
-    skipAuthRedirect: true,
-  }),
+  login: (username, password) =>
+    request('/api/v1/auth/login', {
+      method: 'POST',
+      body: JSON.stringify({ username, password }),
+      skipAuthRedirect: true,
+    }),
   logout: () => request('/api/v1/auth/logout', { method: 'POST', skipAuthRedirect: true }),
   me: () => request('/api/v1/auth/me', { skipAuthRedirect: true }),
-  register: (username, password, code) => request('/api/v1/auth/register', {
-    method: 'POST',
-    body: JSON.stringify({ username, password, code }),
-    skipAuthRedirect: true,
-  }),
+  register: (username, password, code) =>
+    request('/api/v1/auth/register', {
+      method: 'POST',
+      body: JSON.stringify({ username, password, code }),
+      skipAuthRedirect: true,
+    }),
 }
 
 // --- Admin (后台) ---
 export const adminApi = {
   listAccounts: () => request('/api/v1/admin/accounts'),
-  createAccount: (body) => request('/api/v1/admin/accounts', { method: 'POST', body: JSON.stringify(body) }),
-  loginAccount: (id, auth_code = '') => request(`/api/v1/admin/accounts/${id}/login`, { method: 'POST', body: JSON.stringify({ auth_code }) }),
+  createAccount: (body) =>
+    request('/api/v1/admin/accounts', { method: 'POST', body: JSON.stringify(body) }),
+  loginAccount: (id, auth_code = '') =>
+    request(`/api/v1/admin/accounts/${id}/login`, {
+      method: 'POST',
+      body: JSON.stringify({ auth_code }),
+    }),
   refreshAccount: (id) => request(`/api/v1/admin/accounts/${id}/refresh`, { method: 'POST' }),
   revokeAccount: (id) => request(`/api/v1/admin/accounts/${id}/revoke`, { method: 'POST' }),
   uploadCredential: (id, file) => {
@@ -109,35 +118,25 @@ export const adminApi = {
   clearCredential: (id) => request(`/api/v1/admin/accounts/${id}/credential`, { method: 'DELETE' }),
   deleteAccount: (id) => request(`/api/v1/admin/accounts/${id}`, { method: 'DELETE' }),
 
-  listDevices: () => request('/api/v1/admin/devices'),
-  createDevice: (body) => request('/api/v1/admin/devices', { method: 'POST', body: JSON.stringify(body) }),
-  healthDevice: (id) => request(`/api/v1/admin/devices/${id}/health`, { method: 'POST' }),
-  deleteDevice: (id) => request(`/api/v1/admin/devices/${id}`, { method: 'DELETE' }),
-
   listTasks: () => request('/api/v1/admin/tasks'),
   deleteTask: (id) => request(`/api/v1/admin/tasks/${id}`, { method: 'DELETE' }),
 
   listUsers: () => request('/api/v1/admin/users'),
-  createUser: (body) => request('/api/v1/admin/users', { method: 'POST', body: JSON.stringify(body) }),
-  updateUser: (id, body) => request(`/api/v1/admin/users/${id}`, { method: 'PUT', body: JSON.stringify(body) }),
+  createUser: (body) =>
+    request('/api/v1/admin/users', { method: 'POST', body: JSON.stringify(body) }),
+  updateUser: (id, body) =>
+    request(`/api/v1/admin/users/${id}`, { method: 'PUT', body: JSON.stringify(body) }),
   deleteUser: (id) => request(`/api/v1/admin/users/${id}`, { method: 'DELETE' }),
 
-  listVouchers: ({ status, user, offset, limit } = {}) => {
+  listVouchers: ({ status, offset, limit } = {}) => {
     const q = new URLSearchParams()
     if (status) q.set('status', status)
-    if (user) q.set('user', user)
     if (offset != null) q.set('offset', String(offset))
     if (limit != null) q.set('limit', String(limit))
     const qs = q.toString()
     return request(`/api/v1/admin/vouchers${qs ? `?${qs}` : ''}`)
   },
-  createVouchers: (body) => request('/api/v1/admin/vouchers', { method: 'POST', body: JSON.stringify(body) }),
+  createVouchers: (body) =>
+    request('/api/v1/admin/vouchers', { method: 'POST', body: JSON.stringify(body) }),
   deleteVoucher: (id) => request(`/api/v1/admin/vouchers/${id}`, { method: 'DELETE' }),
-}
-
-export function statusClass(status) {
-  if (['logged_in', 'online', 'succeeded', 'completed'].includes(status)) return 'ok'
-  if (['failed', 'error', 'offline'].includes(status)) return 'bad'
-  if (['running', 'pending', 'unknown', 'needs_2fa', 'queued', 'downloading', 'decrypting'].includes(status)) return 'warn'
-  return ''
 }
